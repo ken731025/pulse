@@ -16,6 +16,7 @@ interface YTPlayerInstance {
   getDuration(): number;
   getPlayerState(): number;
   getVideoData?: () => { video_id?: string; title?: string };
+  setPlaybackRate?: (suggestedRate: number) => void;
   setVolume(volume: number): void;
   mute(): void;
   unMute(): void;
@@ -110,6 +111,7 @@ export class YouTubePlayerController {
   private anchorSongMs = 0;
   private anchorPerfMs = 0;
   private lastRawYtSec = -1;
+  private playbackRate = 1.0;
   private running = false;
   private destroyed = false;
 
@@ -118,10 +120,12 @@ export class YouTubePlayerController {
     videoId: string,
     volume01: number,
     startSec = 0,
-    callbacks: YouTubeControllerCallbacks = {}
+    callbacks: YouTubeControllerCallbacks = {},
+    autoplay = true
   ): Promise<void> {
     this.callbacks = callbacks;
     this.expectedVideoId = videoId;
+    this.playbackRate = 1.0;
     this.destroyed = false;
     this.setStatus('loading');
 
@@ -139,7 +143,7 @@ export class YouTubePlayerController {
       width: '100%',
       height: '100%',
       playerVars: {
-        autoplay: 1,
+        autoplay: autoplay ? 1 : 0,
         controls: 0,
         disablekb: 1,
         fs: 0,
@@ -161,7 +165,9 @@ export class YouTubePlayerController {
           if (startSec > 0) {
             ev.target.seekTo(startSec, true);
           }
-          ev.target.playVideo();
+          if (autoplay) {
+            ev.target.playVideo();
+          }
         },
         onStateChange: (ev) => {
           if (this.destroyed) return;
@@ -227,7 +233,7 @@ export class YouTubePlayerController {
     }
 
     const now = performance.now();
-    const predictedMs = this.anchorSongMs + (now - this.anchorPerfMs);
+    const predictedMs = this.anchorSongMs + (now - this.anchorPerfMs) * this.playbackRate;
     const rawSec = this.player.getCurrentTime();
     const rawMs = rawSec * 1000;
 
@@ -267,6 +273,20 @@ export class YouTubePlayerController {
     this.anchorPerfMs = performance.now();
     this.lastRawYtSec = target;
     this.player?.seekTo(target, true);
+  }
+
+  public setPlaybackRate(rate: number): void {
+    const clamped = Math.max(0.25, Math.min(2.0, rate));
+    if (this.running) {
+      this.anchorSongMs = this.getCurrentTimeMs();
+      this.anchorPerfMs = performance.now();
+    }
+    this.playbackRate = clamped;
+    try {
+      this.player?.setPlaybackRate?.(clamped);
+    } catch {
+      // ignore
+    }
   }
 
   public setVolume(volume01: number): void {

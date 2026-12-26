@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Circle,
+  Crosshair,
   Download,
+  Gauge,
   Pause,
   Play,
   Save,
@@ -13,6 +15,7 @@ import {
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { generateChartFromAudioBuffer } from '../audio/AutoChartGenerator';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
+import { YouTubePlayerController } from '../audio/YouTubeClock';
 import { exportChartAsJson } from '../parsers/MediaLoader';
 import type { ChartNote, DifficultyName, KeyMode, PulseChart } from '../types/chart';
 import { formatKeyCode, type PlayerSettings } from '../types/game';
@@ -41,34 +44,63 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
   const [level, setLevel] = useState(initialChart.level);
   const [notes, setNotes] = useState<ChartNote[]>(initialChart.notes);
   const [snapDiv, setSnapDiv] = useState<number>(4); // 1/4, 1/8, 1/12, 1/16 對應每拍切分 1,2,3,4
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(true);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [zoomPxPerSec, setZoomPxPerSec] = useState(220);
   const [statusMsg, setStatusMsg] = useState('');
+  const [tapBpmLog, setTapBpmLog] = useState<number[]>([]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const ytContainerRef = useRef<HTMLDivElement | null>(null);
+  const ytCtrlRef = useRef<YouTubePlayerController | null>(null);
   const audioBufferRef = useRef<AudioBuffer | null>(null);
   const draggingRef = useRef<{ lane: number; startMs: number; noteId?: string } | null>(null);
   const isPlayingRef = useRef(false);
   const isRecordingRef = useRef(false);
+  const snapEnabledRef = useRef(true);
   const currentTimeRef = useRef(0);
 
   isPlayingRef.current = isPlaying;
   isRecordingRef.current = isRecording;
+  snapEnabledRef.current = snapEnabled;
   currentTimeRef.current = currentTimeMs;
 
+  const isYouTube = Boolean(initialChart.youtubeVideoId);
   const laneCount = keyMode === '5k+s' ? 6 : 4;
   const durationMs = Math.max(initialChart.durationMs, 30_000);
 
-  // 載入音訊供試聽與自動造譜
+  // 載入音訊或 YouTube 同步播放器供慢速對拍與錄製
   useEffect(() => {
     let cancelled = false;
     const loadAudio = async () => {
       try {
         sharedAudioEngine.ensureContext();
+        if (initialChart.youtubeVideoId && ytContainerRef.current) {
+          const ytCtrl = new YouTubePlayerController();
+          ytCtrlRef.current = ytCtrl;
+          await ytCtrl.mount(
+            ytContainerRef.current,
+            initialChart.youtubeVideoId,
+            settings.masterVolume,
+            0,
+            {
+              onStatus: (st) => {
+                if (cancelled) return;
+                if (st === 'playing') setIsPlaying(true);
+                else if (st === 'paused' || st === 'ended') setIsPlaying(false);
+              },
+            },
+            false
+          );
+          if (cancelled) {
+            ytCtrl.destroy();
+          }
+          return;
+        }
         if (initialChart.sourceType === 'builtin') {
           const buf = await renderDemoTrackAudio(initialChart.songGroupId ?? 'demo-neon-pulse-98');
           if (!cancelled) {
@@ -86,21 +118,29 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
           }
         }
       } catch {
-        // 若解碼失敗，仍可純編輯或由 video 播放
+        // 若解碼失敗，仍可純編輯
       }
     };
     void loadAudio();
     return () => {
       cancelled = true;
       sharedAudioEngine.stop();
+      ytCtrlRef.current?.destroy();
+      ytCtrlRef.current = null;
     };
-  }, [initialChart]);
+  }, [initialChart, settings.masterVolume]);
 
-  // 播放與畫面同步循環
+  // 播放與畫面同步循環（支援 YouTube 同步與本機音訊）
   useEffect(() => {
     let rafId = 0;
     const loop = () => {
-      if (isPlayingRef.current) {
+      if (isYouTube && ytCtrlRef.current) {
+        if (ytCtrlRef.current.isPlaying()) {
+          const t = Math.max(0, ytCtrlRef.current.getCurrentTimeMs());
+          currentTimeRef.current = t;
+          setCurrentTimeMs(t);
+        }
+      } else if (isPlayingRef.current) {
         const t = Math.max(0, sharedAudioEngine.getCurrentTimeMs());
         currentTimeRef.current = t;
         setCurrentTimeMs(t);
@@ -142,11 +182,13 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
 
       if (lane !== -1) {
         e.preventDefault();
-        const snappedMs = snapTimeMs(currentTimeRef.current);
+        const recordMs = snapEnabledRef.current
+          ? snapTimeMs(currentTimeRef.current)
+          : Math.max(0, Math.round(currentTimeRef.current));
         sharedAudioEngine.playKeysound(undefined, keyMode === '5k+s' && lane === 0);
         setNotes((prev) => {
           const exists = prev.some(
-            (n) => n.lane === lane && Math.abs(n.timeMs - snappedMs) < 25
+            (n) => n.lane === lane && Math.abs(n.timeMs - recordMs) < 25
           );
           if (exists) return prev;
           return [
@@ -154,7 +196,7 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
             {
               id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               lane,
-              timeMs: snappedMs,
+              timeMs: recordMs,
             },
           ].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
         });
@@ -173,6 +215,18 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
   };
 
   const togglePlay = () => {
+    if (isYouTube && ytCtrlRef.current) {
+      if (isPlayingRef.current) {
+        ytCtrlRef.current.pause();
+        setIsPlaying(false);
+      } else {
+        ytCtrlRef.current.setPlaybackRate(playbackRate);
+        ytCtrlRef.current.play();
+        setIsPlaying(true);
+      }
+      return;
+    }
+
     if (isPlayingRef.current) {
       sharedAudioEngine.pause();
       setIsPlaying(false);
@@ -190,6 +244,10 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
     const clamped = Math.max(0, Math.min(durationMs, ms));
     currentTimeRef.current = clamped;
     setCurrentTimeMs(clamped);
+    if (isYouTube && ytCtrlRef.current) {
+      ytCtrlRef.current.seekToSec(clamped / 1000);
+      return;
+    }
     if (videoRef.current && videoRef.current.readyState >= 1) {
       try {
         videoRef.current.currentTime = clamped / 1000;
@@ -199,6 +257,69 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
     }
     if (isPlayingRef.current) {
       sharedAudioEngine.start(0, clamped, playbackRate);
+    }
+  };
+
+  /** 一鍵鎖定第一顆鋼琴音：將整張譜面的首顆音符對齊目前播放時間 */
+  const handleAlignFirstPianoNote = () => {
+    const nowMs = Math.round(currentTimeRef.current);
+    if (notes.length === 0) {
+      setOffsetMs(nowMs);
+      setStatusMsg(`已將拍線首拍設為 ${(nowMs / 1000).toFixed(2)}s`);
+      return;
+    }
+    const earliest = Math.min(...notes.map((n) => n.timeMs));
+    const shift = nowMs - earliest;
+    setNotes((prev) =>
+      prev.map((n) => ({
+        ...n,
+        timeMs: Math.max(0, Math.round(n.timeMs + shift)),
+        endTimeMs:
+          n.endTimeMs !== undefined
+            ? Math.max(0, Math.round(n.endTimeMs + shift))
+            : undefined,
+      }))
+    );
+    setOffsetMs(0);
+    setStatusMsg(
+      `已將首顆鋼琴音精準對齊至 ${(nowMs / 1000).toFixed(2)}s（全譜平移 ${shift >= 0 ? `+${shift}` : shift}ms）`
+    );
+  };
+
+  /** 連點測真實小數點 BPM（Tap Tempo），自動按新舊比例微調音符間距 */
+  const handleTapTempo = () => {
+    const now = performance.now();
+    const recent = tapBpmLog.filter((t) => now - t < 2500);
+    const updated = [...recent, now].slice(-8);
+    setTapBpmLog(updated);
+    if (updated.length < 4) {
+      setStatusMsg(`Tap Tempo 測速中...（請跟著鋼琴拍子再點 ${4 - updated.length} 下）`);
+      return;
+    }
+    let sum = 0;
+    for (let i = 1; i < updated.length; i++) {
+      sum += updated[i] - updated[i - 1];
+    }
+    const avgInterval = sum / (updated.length - 1);
+    const measuredBpm = Math.round(((60_000 / avgInterval) * playbackRate) * 100) / 100;
+    if (measuredBpm >= 45 && measuredBpm <= 260) {
+      const prevBpm = bpm;
+      setBpm(measuredBpm);
+      if (notes.length > 0 && Math.abs(measuredBpm - prevBpm) > 0.05) {
+        const firstT = Math.min(...notes.map((n) => n.timeMs));
+        const ratio = prevBpm / measuredBpm;
+        setNotes((prev) =>
+          prev.map((n) => ({
+            ...n,
+            timeMs: Math.round(firstT + (n.timeMs - firstT) * ratio),
+            endTimeMs:
+              n.endTimeMs !== undefined
+                ? Math.round(firstT + (n.endTimeMs - firstT) * ratio)
+                : undefined,
+          }))
+        );
+      }
+      setStatusMsg(`已測得精準 BPM：${measuredBpm.toFixed(2)}（全譜拍點已同步校準）`);
     }
   };
 
@@ -519,6 +640,7 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
             className="neon-btn neon-btn-primary"
             onClick={() => {
               sharedAudioEngine.stop();
+              ytCtrlRef.current?.pause();
               onTestPlay(buildCurrentChart(), Math.max(0, currentTimeMs - 1000));
             }}
           >
@@ -565,7 +687,12 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
               justifyContent: 'center',
             }}
           >
-            {initialChart.videoUrl ? (
+            {initialChart.youtubeVideoId ? (
+              <div
+                ref={ytContainerRef}
+                style={{ width: '100%', height: '100%' }}
+              />
+            ) : initialChart.videoUrl ? (
               <video
                 ref={videoRef}
                 src={initialChart.videoUrl}
@@ -581,7 +708,7 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
             )}
           </div>
 
-          {/* 播放、錄製與倍速控制 */}
+          {/* 播放、錄製與鋼琴對拍校準按鈕 */}
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               className="neon-btn"
@@ -598,6 +725,26 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
             >
               <Circle size={13} fill={isRecording ? '#fff' : 'none'} />
               {isRecording ? '錄製中(敲鍵盤)' : '敲擊錄製'}
+            </button>
+          </div>
+
+          {/* 鋼琴精準對拍神器：鎖定首顆鋼琴音 & Tap Tempo */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <button
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '7px 8px', fontSize: 11, borderColor: 'rgba(244,114,182,0.45)', color: '#fbcfe8' }}
+              onClick={handleAlignFirstPianoNote}
+              title="聽到第一顆鋼琴音敲下時點一下，全譜自動對齊此毫秒！"
+            >
+              <Crosshair size={13} /> 鎖定首顆鋼琴音
+            </button>
+            <button
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '7px 8px', fontSize: 11, borderColor: 'rgba(56,189,248,0.45)', color: '#bae6fd' }}
+              onClick={handleTapTempo}
+              title="跟著鋼琴拍子連點 4 下，自動計算精確小數點 BPM"
+            >
+              <Gauge size={13} /> 連點測 BPM
             </button>
           </div>
 
@@ -638,13 +785,14 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
               />
             </label>
             <label>
-              <div style={{ color: '#94a3b8', marginBottom: 3 }}>BPM</div>
+              <div style={{ color: '#94a3b8', marginBottom: 3 }}>BPM（支援小數）</div>
               <input
                 type="number"
                 min={40}
                 max={300}
+                step={0.05}
                 value={bpm}
-                onChange={(e) => setBpm(Math.max(40, Number(e.target.value) || 120))}
+                onChange={(e) => setBpm(Math.max(40, Number(e.target.value) || 100))}
                 style={inputStyle}
               />
             </label>
@@ -708,15 +856,30 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
               <div style={{ color: '#94a3b8', marginBottom: 3 }}>試聽倍速</div>
               <select
                 value={playbackRate}
-                onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextRate = Number(e.target.value);
+                  setPlaybackRate(nextRate);
+                  if (isYouTube && ytCtrlRef.current) {
+                    ytCtrlRef.current.setPlaybackRate(nextRate);
+                  }
+                }}
                 style={inputStyle}
               >
-                <option value={0.5}>0.5x 慢速</option>
+                <option value={0.5}>0.5x 慢速聽鋼琴</option>
                 <option value={0.75}>0.75x</option>
                 <option value={1.0}>1.0x 原速</option>
               </select>
             </label>
           </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#cbd5e1', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={snapEnabled}
+              onChange={(e) => setSnapEnabled(e.target.checked)}
+            />
+            敲擊錄製時啟用拍格吸附（取消勾選＝自由拍原生毫秒跟彈）
+          </label>
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>

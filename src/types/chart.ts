@@ -80,6 +80,8 @@ export interface StoredCustomChart {
   notes: ChartNote[];
   bpmEvents: BpmEvent[];
   proceduralTheme?: ProceduralTheme;
+  youtubeVideoId?: string;
+  thumbnailUrl?: string;
   createdAt: number;
   updatedAt: number;
 }

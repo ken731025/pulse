@@ -47,15 +47,19 @@ export const App: React.FC = () => {
       if (customList.length > 0) {
         const restored: PulseChart[] = customList.map((c) => ({
           ...c,
-          sourceType: 'custom',
+          sourceType: c.youtubeVideoId ? 'youtube' : 'custom',
           bgmEvents: [],
           bgaEvents: [],
-          proceduralTheme: c.proceduralTheme ?? 'neon-rave',
-          coverAccent: '#34d399',
+          proceduralTheme: c.youtubeVideoId ? undefined : c.proceduralTheme ?? 'neon-rave',
+          coverAccent: c.youtubeVideoId ? '#f472b6' : '#34d399',
         }));
         setCharts((prev) => {
-          const existingIds = new Set(prev.map((p) => p.id));
-          return [...prev, ...restored.filter((r) => !existingIds.has(r.id))];
+          const map = new Map(prev.map((p) => [p.id, p]));
+          // 若玩家有修改過內建/YouTube 譜面並儲存，以玩家精調版本覆蓋顯示
+          for (const r of restored) {
+            map.set(r.id, r);
+          }
+          return Array.from(map.values());
         });
       }
     })();
@@ -102,7 +106,11 @@ export const App: React.FC = () => {
     const savedChart: PulseChart = {
       ...chart,
       id: chart.sourceType === 'builtin' ? `custom-${Date.now()}` : chart.id,
-      sourceType: chart.sourceType === 'builtin' ? 'custom' : chart.sourceType,
+      sourceType: chart.youtubeVideoId
+        ? 'youtube'
+        : chart.sourceType === 'builtin'
+        ? 'custom'
+        : chart.sourceType,
     };
     handleAddCharts([savedChart]);
     setActiveChart(savedChart);
@@ -120,6 +128,8 @@ export const App: React.FC = () => {
       notes: savedChart.notes,
       bpmEvents: savedChart.bpmEvents,
       proceduralTheme: savedChart.proceduralTheme,
+      youtubeVideoId: savedChart.youtubeVideoId,
+      thumbnailUrl: savedChart.thumbnailUrl,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });

@@ -91,6 +91,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const [compactHud, setCompactHud] = useState(false);
   const [portraitMobile, setPortraitMobile] = useState(false);
   const [adActive, setAdActive] = useState(false);
+  const [introCountdownSec, setIntroCountdownSec] = useState<number | null>(null);
+  const firstNoteMsRef = useRef<number>(
+    chart.notes.length > 0 ? Math.min(...chart.notes.map((n) => n.timeMs)) : 0
+  );
   const layoutMetricsRef = useRef<LayoutMetrics | null>(null);
   const canvasSizeRef = useRef<{ w: number; h: number }>({ w: window.innerWidth, h: window.innerHeight });
   const activeTouchesRef = useRef<Map<number, number>>(new Map());
@@ -155,6 +159,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     setChartOffsetMs(chart.offsetMs || 0);
     setYtDurationMs(chart.durationMs);
     setYtNeedsClick(false);
+    firstNoteMsRef.current =
+      chart.notes.length > 0 ? Math.min(...chart.notes.map((n) => n.timeMs)) : 0;
 
     const engine = new GameEngine(
       chart,
@@ -382,8 +388,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           // 節流更新 React HUD（每 110ms 一次，大幅降低 DOM re-render 負擔）
           if (now - lastHudUpdate > 110) {
             lastHudUpdate = now;
-            if (ytActive && ytCtrlRef.current) {
-              setAdActive(ytCtrlRef.current.isAdPlaying());
+            const isAd = Boolean(ytActive && ytCtrlRef.current?.isAdPlaying());
+            if (ytActive) setAdActive(isAd);
+            const untilFirstMs = firstNoteMsRef.current - adjustedSongMs;
+            if (!isAd && clockRunning && untilFirstMs > 1800 && firstNoteMsRef.current >= 5000) {
+              setIntroCountdownSec(Math.ceil(untilFirstMs / 1000));
+            } else {
+              setIntroCountdownSec(null);
             }
             setHud({
               score: engine.score,
@@ -933,6 +944,42 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </button>
           <span style={{ fontSize: 12, color: '#cbd5e1' }}>
             iPhone / 瀏覽器需要點一下解鎖影片有聲播放
+          </span>
+        </div>
+      )}
+
+      {/* 開場留白／太空對話倒數提示（例如 Flower Dance 前 26 秒） */}
+      {introCountdownSec !== null && !paused && !closedResult && !loadingMsg && (
+        <div
+          style={{
+            position: 'absolute',
+            top: compactHud ? 46 : 62,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 17,
+            padding: '6px 16px',
+            borderRadius: 99,
+            background:
+              introCountdownSec <= 3
+                ? 'rgba(14, 165, 233, 0.9)'
+                : 'rgba(15, 23, 42, 0.82)',
+            border: `1px solid ${introCountdownSec <= 3 ? '#7dd3fc' : 'rgba(244,114,182,0.55)'}`,
+            boxShadow: '0 6px 24px rgba(0,0,0,0.45)',
+            pointerEvents: 'none',
+            textAlign: 'center',
+          }}
+        >
+          <span
+            className="font-display"
+            style={{
+              fontSize: compactHud ? 11 : 13,
+              fontWeight: 700,
+              color: introCountdownSec <= 3 ? '#ffffff' : '#f9a8d4',
+            }}
+          >
+            {introCountdownSec <= 3
+              ? `READY... ${introCountdownSec}`
+              : `INTRO • 鋼琴進場倒數 ${introCountdownSec}s`}
           </span>
         </div>
       )}
@@ -1496,23 +1543,42 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 <input
                   type="range"
                   className="slider-neon"
-                  min={-1000}
+                  min={-2000}
                   max={5000}
-                  step={25}
+                  step={10}
                   value={chartOffsetMs}
                   onChange={(e) => {
                     const nextOffset = parseInt(e.target.value, 10);
                     setChartOffsetMs(nextOffset);
                     onUpdateChartOffset?.(chart.id, nextOffset);
-                    // 調整偏移後同步保護尾端不超出實際影片結束時間
                     if (engineRef.current) {
                       const maxSongMs = Math.max(4000, ytDurationRef.current - nextOffset - 4500);
                       engineRef.current.trimNotesAfter(maxSongMs);
                     }
                   }}
                 />
-                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>
-                  若音符比音樂早掉，請往右增加偏移（自動記住此曲設定）
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                  {[-50, -10, 10, 50].map((delta) => (
+                    <button
+                      key={delta}
+                      className="neon-btn neon-btn-ghost"
+                      style={{ flex: 1, padding: '4px 0', fontSize: 11 }}
+                      onClick={() => {
+                        const nextOffset = Math.max(-2000, Math.min(5000, chartOffsetMs + delta));
+                        setChartOffsetMs(nextOffset);
+                        onUpdateChartOffset?.(chart.id, nextOffset);
+                        if (engineRef.current) {
+                          const maxSongMs = Math.max(4000, ytDurationRef.current - nextOffset - 4500);
+                          engineRef.current.trimNotesAfter(maxSongMs);
+                        }
+                      }}
+                    >
+                      {delta > 0 ? `+${delta}ms` : `${delta}ms`}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
+                  音符比鋼琴早掉請按 +ms；音符比鋼琴晚掉請按 -ms（自動記住）
                 </div>
               </div>
             )}

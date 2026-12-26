@@ -131,7 +131,7 @@ export async function inspectImportedFiles(files: File[]): Promise<ImportedMedia
       title: parsed.title || 'CUSTOM CHART',
       artist: parsed.artist || 'CUSTOM CREATOR',
       genre: parsed.genre || 'CUSTOM',
-      sourceType: 'custom',
+      sourceType: parsed.youtubeVideoId ? 'youtube' : 'custom',
       keyMode: parsed.keyMode || '5k+s',
       bpm: parsed.bpm || 128,
       durationMs: parsed.durationMs || 60_000,
@@ -146,8 +146,10 @@ export async function inspectImportedFiles(files: File[]): Promise<ImportedMedia
       bgaEvents: [],
       videoUrl,
       audioUrl,
-      proceduralTheme: videoUrl ? undefined : parsed.proceduralTheme ?? 'neon-rave',
-      coverAccent: '#34d399',
+      youtubeVideoId: parsed.youtubeVideoId,
+      thumbnailUrl: parsed.thumbnailUrl,
+      proceduralTheme: videoUrl || parsed.youtubeVideoId ? undefined : parsed.proceduralTheme ?? 'neon-rave',
+      coverAccent: parsed.youtubeVideoId ? '#f472b6' : '#34d399',
     };
     return {
       kind: 'custom-json',
@@ -188,6 +190,8 @@ export function exportChartAsJson(chart: PulseChart): void {
     notes: chart.notes,
     bpmEvents: chart.bpmEvents,
     proceduralTheme: chart.proceduralTheme,
+    youtubeVideoId: chart.youtubeVideoId,
+    thumbnailUrl: chart.thumbnailUrl,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };

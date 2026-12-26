@@ -3,19 +3,22 @@ import type { ChartNote, DifficultyName, KeyMode, PulseChart } from '../types/ch
 const FLOWER_DANCE_VIDEO_ID = '3ZIFNKYQj7g';
 const FLOWER_DANCE_BPM = 100;
 const FLOWER_DANCE_DURATION_MS = 264_000; // 4:24 官方專輯完整版
-const FLOWER_DANCE_DEFAULT_OFFSET_MS = 400;
+/**
+ * 0:00 ~ 0:26.4 為電影太空對話取樣 ("They serve the purpose... maybe we can make a deal.")
+ * 第一顆招牌鋼琴音於影片 26,400ms 左右落下
+ */
+export const FLOWER_DANCE_PIANO_START_MS = 26_400;
 
 /**
- * 依據 DJ OKAWARI - Flower Dance (100 BPM / 4:24) 的真實段落編排手工編譜：
- * - M00~M06 (0:00~0:16.8): 電影太空對話取樣，寧靜留白不落雜亂音符
- * - M07~M08 (0:16.8~0:21.6): 優雅鋼琴長押導引進場
- * - M09~M16 (0:21.6~0:40.8): 標誌性鋼琴主旋律獨奏（流暢音高階梯）
- * - M17~M32 (0:40.8~1:19.2): Jazz Hip-Hop 鼓組進場 + DJ 轉盤韻律
- * - M33~M48 (1:19.2~1:57.6): 弦樂層疊 + 左手長押右手鋼琴對位
- * - M49~M56 (1:57.6~2:16.8): 中段抒情鋼琴獨白 Break
- * - M57~M88 (2:16.8~3:33.6): 全曲最高潮（華麗 16 分鋼琴瀑布、雙押和弦、轉盤切分）
- * - M89~M102 (3:33.6~4:07.2): 尾聲回韻柔和收斂
- * - M103~M110 (4:07.2~4:24.0): 最後長押優雅收尾，留 15 秒純淨淡出餘韻
+ * 依據 DJ OKAWARI - Flower Dance (100 BPM / 4:24) 真實鋼琴旋律重編：
+ * - 嚴格遵循「低音偏左、高音偏右」的鋼琴手型（像 Deemo / Cytus 彈鋼琴手感）
+ * - 0:00 ~ 0:26.4：太空對話完全留白（遊戲畫面自動顯示 PIANO INCOMING 倒數）
+ * - Bars 0~7   (0:26.4 ~ 0:45.6)：招牌 8 分音符中心音擺盪鋼琴動機 (E-D-A-D-E-D-A-D) + 第 8 小節共振和弦
+ * - Bars 8~23  (0:45.6 ~ 1:24.0)：主旋律 A + 輕爵士鼓點（右手鋼琴旋律線＋左手低音長押）
+ * - Bars 24~39 (1:24.0 ~ 2:02.4)：主旋律 B 招牌高音震盪 (A-E-D-E / A-E-C#-E) + 弦樂長音對位
+ * - Bars 40~47 (2:02.4 ~ 2:21.6)：中段靜謐純鋼琴獨白 Break
+ * - Bars 48~79 (2:21.6 ~ 3:38.4)：全曲高潮華麗鋼琴瀑布與雙手和弦對位
+ * - Bars 80~92 (3:38.4 ~ 4:09.6)：尾聲柔和鋼琴漸弱收尾，留 14.4 秒純淨淡出餘韻
  */
 export function buildFlowerDanceNotes(
   keyMode: KeyMode,
@@ -24,18 +27,29 @@ export function buildFlowerDanceNotes(
   const beatMs = 60_000 / FLOWER_DANCE_BPM; // 600ms
   const stepMs = beatMs / 4; // 150ms (16分音符)
   const measureMs = beatMs * 4; // 2400ms
-  const maxPlayableMs = 249_500; // 4:09.5 結束所有音符，留足片尾淡出時間
+  const maxPlayableMs = 250_000; // 4:10 強制收尾，確保最後 14 秒淡出不落空音符
 
   const notes: ChartNote[] = [];
   let seq = 0;
 
-  const pushNote = (
-    measure: number,
+  // 音高 0(低音) ~ 3/4(高音) 嚴格由左至右對映軌道；5k+s 鋼琴使用 1..5，轉盤為 0
+  const pitchToLane = (pitch: number): number => {
+    if (keyMode === '5k+s') {
+      const clamped = Math.max(0, Math.min(4, pitch));
+      return clamped + 1;
+    }
+    // 4K 映射到 0..3，保持音高相對高低（0=最低、3=最高）
+    const mapped = Math.round((Math.max(0, Math.min(4, pitch)) / 4) * 3);
+    return Math.max(0, Math.min(3, mapped));
+  };
+
+  const pushPiano = (
+    bar: number,
     step: number,
-    lane: number,
+    pitch: number,
     holdSteps = 0
   ) => {
-    const timeMs = Math.round(measure * measureMs + step * stepMs);
+    const timeMs = Math.round(FLOWER_DANCE_PIANO_START_MS + bar * measureMs + step * stepMs);
     if (timeMs > maxPlayableMs) return;
 
     let endTimeMs: number | undefined;
@@ -47,149 +61,155 @@ export function buildFlowerDanceNotes(
 
     notes.push({
       id: `fd-${keyMode}-${tier}-${seq++}`,
-      lane,
+      lane: pitchToLane(pitch),
       timeMs,
       endTimeMs,
     });
   };
 
-  // 將 0..3 抽象鋼琴音高映射到對應模式的真實鍵盤軌道（5k+s 避開 0 轉盤、映射到 1..5）
-  const mapPiano = (pitch0to4: number): number => {
-    if (keyMode === '5k+s') {
-      return (Math.abs(pitch0to4) % 5) + 1;
-    }
-    return Math.abs(pitch0to4) % 4;
+  const pushScratch = (bar: number, step: number) => {
+    if (keyMode !== '5k+s') return;
+    const timeMs = Math.round(FLOWER_DANCE_PIANO_START_MS + bar * measureMs + step * stepMs);
+    if (timeMs > maxPlayableMs) return;
+    notes.push({
+      id: `fd-scr-${tier}-${seq++}`,
+      lane: 0,
+      timeMs,
+    });
   };
 
-  // Flower Dance 標誌性 4 小節鋼琴樂句動機（數字為相對音高 0..4，-1 為休止）
-  // 表現經典的高低跳躍與優雅流水 arpeggio 感
-  const motifGentle = [
-    [0, -1, 2, -1, 3, -1, 2, -1, 1, -1, 2, -1, 3, -1, -1, -1],
-    [4, -1, 3, -1, 2, -1, 1, -1, 0, -1, 1, -1, 2, -1, -1, -1],
-    [1, -1, 3, -1, 4, -1, 3, -1, 2, -1, 1, -1, 0, -1, -1, -1],
-    [2, -1, 1, -1, 0, -1, 2, -1, 3, -1, -1, -1, 1, -1, -1, -1],
+  // === 真實 Flower Dance 鋼琴樂句庫（數值 0~4 代表鋼琴音高由低到高，-1 為休止） ===
+
+  // 1. Intro 招牌中心音擺盪 8 分動機（對應原譜 E5-D5-A5-D5-E5-D5-A4-D5 輪廓）
+  const introPivotPhrase = [
+    [2, -1, 1, -1, 4, -1, 1, -1, 2, -1, 1, -1, 0, -1, 1, -1],
+    [2, -1, 1, -1, 4, -1, 3, -1, 2, -1, 1, -1, 0, -1, 2, -1],
+    [3, -1, 2, -1, 4, -1, 2, -1, 3, -1, 1, -1, 0, -1, 1, -1],
+    [2, -1, 3, -1, 4, -1, 3, -1, 2, -1, 1, -1, 0, -1, -1, -1],
   ];
 
-  const motifGroove = [
-    [0, -1, 2, 3, -1, 2, 4, -1, 3, -1, 2, 1, -1, 2, 3, -1],
-    [4, -1, 3, 2, -1, 1, 0, -1, 1, -1, 2, 3, -1, 4, 2, -1],
-    [1, -1, 2, 4, -1, 3, 2, -1, 0, -1, 1, 3, -1, 2, 1, -1],
-    [2, -1, 3, 1, -1, 0, 2, -1, 4, 3, 2, -1, 1, -1, 0, -1],
+  // 2. Main Theme A（經典右手抒情鋼琴旋律＋輕巧 16 分裝飾過門）
+  const themeAMelody = [
+    [1, -1, 2, -1, 4, -1, 3, 2, 1, -1, 2, -1, 3, -1, 2, -1],
+    [4, -1, 3, -1, 2, -1, 1, 2, 0, -1, 1, -1, 2, -1, -1, -1],
+    [0, -1, 2, -1, 3, -1, 4, 3, 2, -1, 1, -1, 2, -1, 0, -1],
+    [1, -1, 2, 3, 4, -1, 3, -1, 2, -1, 1, -1, 0, -1, -1, -1],
   ];
 
-  const motifClimax = [
+  // 3. Theme B（招牌高音來回震盪：A5-E6-D6-E6 -> A5-E6-C#6-E6）
+  const themeBRocking = [
+    [1, -1, 4, -1, 3, -1, 4, -1, 1, -1, 4, -1, 2, -1, 4, -1],
+    [1, -1, 4, 3, 2, -1, 3, 4, 2, -1, 1, -1, 0, -1, 1, -1],
+    [0, -1, 3, -1, 4, -1, 3, -1, 2, -1, 4, -1, 3, -1, 2, -1],
+    [1, 2, 3, 4, 3, -1, 2, -1, 1, -1, 0, -1, 2, -1, -1, -1],
+  ];
+
+  // 4. Climax 高潮華麗 16 分鋼琴流水琶音（低->高->折返瀑布）
+  const climaxPianoRun = [
     [0, 1, 2, 3, 4, 3, 2, 1, 0, 2, 3, 4, 3, 2, 1, 2],
-    [4, 3, 2, 1, 0, 1, 2, 3, 4, 2, 1, 0, 1, 2, 3, 4],
-    [1, 2, 3, 4, 2, 3, 4, 3, 2, 1, 0, 2, 3, 1, 2, 0],
-    [0, 2, 4, 3, 1, 3, 4, 2, 0, 1, 3, 4, 3, 2, 1, 0],
+    [1, 3, 4, 3, 2, 4, 3, 2, 1, 2, 3, 4, 2, 1, 0, 1],
+    [0, 1, 3, 4, 3, 2, 4, 3, 1, 2, 3, 2, 0, 1, 2, 3],
+    [4, 3, 2, 1, 2, 3, 4, 2, 3, 2, 1, 0, 1, 2, 3, 4],
   ];
 
-  for (let m = 0; m <= 103; m++) {
-    const phraseIdx = m % 4;
+  // 共 93 小節（從 0:26.4 到 4:09.6）
+  for (let bar = 0; bar <= 92; bar++) {
+    const pIdx = bar % 4;
 
-    // 1. M00~M06: 電影開場太空對話，完整保留沉浸感不亂落音符
-    if (m < 7) continue;
-
-    // 2. M07~M08: 輕柔長押引導進場
-    if (m === 7 || m === 8) {
-      pushNote(m, 0, mapPiano(m === 7 ? 0 : 2), 6);
-      pushNote(m, 8, mapPiano(m === 7 ? 3 : 1), 6);
-      if (tier !== 'normal') {
-        pushNote(m, 14, mapPiano(m === 7 ? 2 : 3));
+    // === 段落 1：Bars 0~7 (0:26.4 ~ 0:45.6) 招牌鋼琴獨奏引子 ===
+    if (bar <= 7) {
+      if (bar === 7) {
+        // 第 8 小節：原曲經典共振鋼琴和弦收束，準備進鼓
+        pushPiano(bar, 0, 0, 8);
+        pushPiano(bar, 0, 4, 8);
+        if (tier !== 'normal') {
+          pushPiano(bar, 10, 2);
+          pushPiano(bar, 12, 3);
+          pushPiano(bar, 14, 4);
+        }
+        if (keyMode === '5k+s') pushScratch(bar, 14);
+        continue;
       }
-      continue;
-    }
 
-    // 3. M09~M16: 鋼琴主題獨奏 Intro
-    if (m >= 9 && m <= 16) {
-      const row = motifGentle[phraseIdx];
+      const row = introPivotPhrase[pIdx];
       for (let s = 0; s < 16; s++) {
         const p = row[s];
         if (p < 0) continue;
-        // Normal 模式保留 4 分與優雅 8 分；Hard/Another 完整演奏
-        if (tier === 'normal' && s % 4 !== 0 && s !== 6 && s !== 10) continue;
-        const hold = s === 0 && m % 2 === 1 ? 3 : 0;
-        pushNote(m, s, mapPiano(p), hold);
-      }
-      if (keyMode === '5k+s' && m === 16 && tier !== 'normal') {
-        // 第 16 小節尾聲轉盤預告進鼓！
-        pushNote(m, 12, 0);
-        pushNote(m, 14, 0);
+        // Normal：精選 4 分骨幹與亮眼高音；Hard/Another：完整 8 分擺盪鋼琴
+        if (tier === 'normal' && s % 4 !== 0 && p !== 4) continue;
+        pushPiano(bar, s, p);
       }
       continue;
     }
 
-    // 4. M17~M32: Jazz Hip-Hop 鼓組正式進場（Main Groove A）
-    if (m >= 17 && m <= 32) {
-      const row = tier === 'normal' ? motifGentle[phraseIdx] : motifGroove[phraseIdx];
+    // === 段落 2：Bars 8~23 (0:45.6 ~ 1:24.0) 主旋律 A（鋼琴為主、重拍輕點鼓韻） ===
+    if (bar >= 8 && bar <= 23) {
+      const row = themeAMelody[pIdx];
       for (let s = 0; s < 16; s++) {
         const p = row[s];
-        if (p >= 0) {
-          if (tier === 'normal' && s % 2 === 1) continue;
-          pushNote(m, s, mapPiano(p));
-        }
-        // 副拍和弦點綴（Another / Hard）
-        if (tier === 'another' && (s === 0 || s === 8) && p >= 0) {
-          pushNote(m, s, mapPiano(p + 2));
+        if (p < 0) continue;
+        if (tier === 'normal' && s % 2 === 1) continue;
+        // 拍頭低音給短長押模擬鋼琴延音踏板
+        const hold = s === 0 && pIdx === 3 ? 3 : 0;
+        pushPiano(bar, s, p, hold);
+        // Another 在小節首拍加右手八度鋼琴雙音
+        if (tier === 'another' && s === 0 && bar % 2 === 0) {
+          pushPiano(bar, s, p <= 1 ? 4 : 0);
         }
       }
-      // 5K+S 招牌 DJ 爵士搓盤（反拍切分與小節過門）
-      if (keyMode === '5k+s') {
-        if (m % 2 === 1) pushNote(m, 0, 0);
-        if (m % 2 === 0) pushNote(m, 10, 0);
-        if (phraseIdx === 3) pushNote(m, 14, 0);
+      // 5K+S 僅在小節過門輕柔點綴 DJ 轉盤，不搶鋼琴主角
+      if (keyMode === '5k+s' && pIdx === 3) {
+        pushScratch(bar, 14);
       }
       continue;
     }
 
-    // 5. M33~M48: 弦樂加入 + 左手長押／右手鋼琴旋律對位（Section B）
-    if (m >= 33 && m <= 48) {
-      const row = motifGroove[phraseIdx];
-      // 每 2 小節開頭用一個優美長押代表弦樂長音，同時右手繼續彈鋼琴！
-      const holdLane = m % 2 === 1 ? mapPiano(0) : mapPiano(keyMode === '5k+s' ? 4 : 3);
-      if (tier !== 'normal' || m % 4 === 1) {
-        pushNote(m, 0, holdLane, 6);
+    // === 段落 3：Bars 24~39 (1:24.0 ~ 2:02.4) 主旋律 B（高音震盪＋左手長押對位） ===
+    if (bar >= 24 && bar <= 39) {
+      const row = themeBRocking[pIdx];
+      // 左手低音弦樂長押（只佔最左軌 0，右手旋律在 1..4 自由彈奏絕不打架）
+      const useLeftHold = bar % 2 === 0 && (tier !== 'normal' || pIdx === 0);
+      if (useLeftHold) {
+        pushPiano(bar, 0, 0, 6);
       }
 
       for (let s = 0; s < 16; s++) {
         const p = row[s];
         if (p < 0) continue;
         if (tier === 'normal' && s % 2 === 1) continue;
-        const lane = mapPiano(p);
-        // 避免與正在按住的弦樂長押同軌衝突
-        if (s <= 6 && lane === holdLane && (tier !== 'normal' || m % 4 === 1)) {
-          continue;
-        }
-        pushNote(m, s, lane);
+        if (useLeftHold && s <= 6 && p === 0) continue;
+        pushPiano(bar, s, p);
       }
 
-      if (keyMode === '5k+s' && (m % 2 === 0 || phraseIdx === 3)) {
-        pushNote(m, 12, 0);
+      if (keyMode === '5k+s' && bar % 4 === 3) {
+        pushScratch(bar, 12);
       }
       continue;
     }
 
-    // 6. M49~M56: 中段靜謐鋼琴獨白 Break
-    if (m >= 49 && m <= 56) {
-      pushNote(m, 0, mapPiano(phraseIdx), 5);
-      pushNote(m, 8, mapPiano(phraseIdx + 2), 4);
+    // === 段落 4：Bars 40~47 (2:02.4 ~ 2:21.6) 中段靜謐鋼琴獨白 Break ===
+    if (bar >= 40 && bar <= 47) {
+      pushPiano(bar, 0, pIdx, 5);
+      pushPiano(bar, 6, Math.min(4, pIdx + 1));
+      pushPiano(bar, 8, Math.max(0, 4 - pIdx), 4);
       if (tier !== 'normal') {
-        pushNote(m, 6, mapPiano(phraseIdx + 1));
-        pushNote(m, 14, mapPiano(phraseIdx + 3));
+        pushPiano(bar, 14, (pIdx + 2) % 5);
       }
-      if (m === 56 && keyMode === '5k+s') {
-        // 過門轉盤拉進全曲最高潮！
-        pushNote(m, 12, 0);
-        pushNote(m, 14, 0);
+      if (bar === 47 && keyMode === '5k+s') {
+        pushScratch(bar, 14);
       }
       continue;
     }
 
-    // 7. M57~M88: 全曲最高潮（Climax — 華麗鋼琴瀑布與爵士律動大爆發）
-    if (m >= 57 && m <= 88) {
-      const useWaterfall =
-        tier === 'another' || (tier === 'hard' && m >= 65 && m % 2 === 0);
-      const row = useWaterfall ? motifClimax[phraseIdx] : motifGroove[phraseIdx];
+    // === 段落 5：Bars 48~79 (2:21.6 ~ 3:38.4) 全曲最高潮（鋼琴瀑布＋和弦大爆發） ===
+    if (bar >= 48 && bar <= 79) {
+      const isWaterfallBar =
+        tier === 'another'
+          ? bar >= 52
+          : tier === 'hard'
+          ? bar >= 56 && bar % 2 === 0
+          : false;
+      const row = isWaterfallBar ? climaxPianoRun[pIdx] : themeBRocking[pIdx];
 
       for (let s = 0; s < 16; s++) {
         const p = row[s];
@@ -197,54 +217,50 @@ export function buildFlowerDanceNotes(
 
         if (tier === 'normal') {
           if (s % 2 === 1) continue;
-          pushNote(m, s, mapPiano(p));
-          if (s === 0 && m % 2 === 1) {
-            pushNote(m, s, mapPiano(p + 2));
+          pushPiano(bar, s, p);
+          if (s === 0 && bar % 2 === 0) {
+            pushPiano(bar, s, p <= 1 ? 4 : 0);
           }
         } else if (tier === 'hard') {
-          // 保留流暢 16 分小連段但不致過度密集
-          if (useWaterfall && s % 4 === 3 && m % 4 !== 3) continue;
-          pushNote(m, s, mapPiano(p));
-          if (s === 0 || (s === 8 && phraseIdx % 2 === 1)) {
-            pushNote(m, s, mapPiano(p + 2));
+          // 保留流暢 16 分短裝飾音，手型優雅不僵硬
+          if (isWaterfallBar && s % 4 === 3 && pIdx !== 3) continue;
+          pushPiano(bar, s, p);
+          if (s === 0 && bar % 2 === 0) {
+            pushPiano(bar, s, p <= 1 ? 4 : 0);
           }
         } else {
-          // Another ★9：完整華麗鋼琴瀑布 + 強拍雙押
-          pushNote(m, s, mapPiano(p));
-          if ((s === 0 || s === 8) && m % 2 === 1) {
-            pushNote(m, s, mapPiano(p + 2));
+          // Another ★9：完整華麗鋼琴 16 分瀑布＋雙手和弦
+          pushPiano(bar, s, p);
+          if ((s === 0 || (s === 8 && pIdx === 3)) && bar % 2 === 0) {
+            pushPiano(bar, s, p <= 1 ? 4 : 0);
           }
         }
       }
 
-      if (keyMode === '5k+s') {
-        if (m % 2 === 1) pushNote(m, 0, 0);
-        if (phraseIdx === 1 || phraseIdx === 3) pushNote(m, 8, 0);
-        if (phraseIdx === 3) pushNote(m, 14, 0);
+      if (keyMode === '5k+s' && (pIdx === 1 || pIdx === 3)) {
+        pushScratch(bar, pIdx === 3 ? 14 : 0);
       }
       continue;
     }
 
-    // 8. M89~M102: 尾聲柔和回韻收斂
-    if (m >= 89 && m <= 102) {
-      const row = motifGentle[phraseIdx];
+    // === 段落 6：Bars 80~91 (3:38.4 ~ 4:07.2) 尾聲鋼琴柔和收斂 ===
+    if (bar >= 80 && bar <= 91) {
+      const row = introPivotPhrase[pIdx];
       for (let s = 0; s < 16; s++) {
         const p = row[s];
         if (p < 0) continue;
-        if (m >= 97 && s % 4 !== 0) continue; // 最後幾小節越來越輕柔
+        if (bar >= 86 && s % 4 !== 0) continue;
         if (tier === 'normal' && s % 4 !== 0) continue;
-        pushNote(m, s, mapPiano(p), s === 0 && m >= 97 ? 4 : 0);
-      }
-      if (keyMode === '5k+s' && m === 96) {
-        pushNote(m, 12, 0);
+        const hold = bar >= 88 && s === 0 ? 4 : 0;
+        pushPiano(bar, s, p, hold);
       }
       continue;
     }
 
-    // 9. M103 (約 4:07.2 ~ 4:09.5): 全曲最後一組雙手鋼琴收尾和弦長押
-    if (m === 103) {
-      pushNote(m, 0, mapPiano(0), 10);
-      pushNote(m, 0, mapPiano(keyMode === '5k+s' ? 4 : 3), 10);
+    // === 段落 7：Bar 92 (4:07.2 ~ 4:09.6) 雙手鋼琴溫柔終止和弦長押 ===
+    if (bar === 92) {
+      pushPiano(bar, 0, 0, 12);
+      pushPiano(bar, 0, 4, 12);
     }
   }
 
@@ -274,7 +290,7 @@ export function getFlowerDanceCharts(savedOffsets?: Record<string, number>): Pul
       tier: 'normal',
       difficulty: 'NORMAL',
       level: 5,
-      subtitle: 'PIANO GROOVE // 專屬手編譜',
+      subtitle: 'PIANO MELODY // 0:26 鋼琴主旋律',
     },
     {
       idSuffix: '5ks-hard',
@@ -282,7 +298,7 @@ export function getFlowerDanceCharts(savedOffsets?: Record<string, number>): Pul
       tier: 'hard',
       difficulty: 'HARD',
       level: 7,
-      subtitle: 'JAZZ TURNTABLE // 專屬手編譜',
+      subtitle: 'PIANO + JAZZ SCRATCH // 手編譜',
     },
     {
       idSuffix: '4k-another',
@@ -290,7 +306,7 @@ export function getFlowerDanceCharts(savedOffsets?: Record<string, number>): Pul
       tier: 'another',
       difficulty: 'ANOTHER',
       level: 9,
-      subtitle: 'KALEIDOSCOPE PIANO // 高難手編譜',
+      subtitle: 'KALEIDOSCOPE PIANO // 16分鋼琴瀑布',
     },
   ];
 
@@ -309,7 +325,7 @@ export function getFlowerDanceCharts(savedOffsets?: Record<string, number>): Pul
       durationMs: FLOWER_DANCE_DURATION_MS,
       difficulty: sp.difficulty,
       level: sp.level,
-      offsetMs: savedOffsets?.[id] ?? FLOWER_DANCE_DEFAULT_OFFSET_MS,
+      offsetMs: savedOffsets?.[id] ?? 0,
       notes: buildFlowerDanceNotes(sp.keyMode, sp.tier),
       bpmEvents: [{ timeMs: 0, bpm: FLOWER_DANCE_BPM, beat: 0 }],
       bgmEvents: [],

@@ -30,10 +30,12 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     expect(ids.has('UUfakd1HyK0')).toBe(true);
     expect(ids.has('0EljVSI2Y94')).toBe(true);
 
-    // 驗證 Flower Dance 開場對話段留白與三難度遞增密度
+    // 驗證 Flower Dance 前 26 秒太空對話留白與三難度遞增密度
     const fdCharts = charts.filter((c) => c.youtubeVideoId === '3ZIFNKYQj7g');
     expect(fdCharts).toHaveLength(3);
-    expect(fdCharts[0].notes[0].timeMs).toBeGreaterThanOrEqual(16_000);
+    for (const fd of fdCharts) {
+      expect(fd.notes[0].timeMs).toBeGreaterThanOrEqual(26_000);
+    }
     expect(fdCharts[0].notes.length).toBeLessThan(fdCharts[1].notes.length);
     expect(fdCharts[1].notes.length).toBeLessThan(fdCharts[2].notes.length);
 
