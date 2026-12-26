@@ -2,7 +2,8 @@ import type { KeyMode, LayoutMode } from './chart';
 
 export type JudgeGrade = 'P-GREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
 export type ClearRank = 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'F';
-export type GaugeMode = 'bm98-normal' | 'arcade-hard' | 'practice-nofail';
+export type GaugeMode = 'practice-nofail' | 'bm98-normal' | 'survival' | 'ex-hard';
+export type FailReason = 'MISS_LIMIT' | 'GAUGE_ZERO';
 
 export interface KeyBindings {
   '5k+s': {
@@ -25,6 +26,7 @@ export interface PlayerSettings {
   videoBrightness: number;  // 0.25 ~ 1.0
   laneOpacity: number;      // 0.35 ~ 0.95
   gaugeMode: GaugeMode;
+  survivalMissLimit: number; // SURVIVAL 模式容許失誤次數 (5 / 10 / 15 / 20)
   showFastSlow: boolean;
   keyBindings: KeyBindings;
 }
@@ -60,6 +62,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   videoBrightness: 0.85,
   laneOpacity: 0.78,
   gaugeMode: 'bm98-normal',
+  survivalMissLimit: 15,
   showFastSlow: true,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
 };
@@ -98,6 +101,11 @@ export interface PlayResult {
   slowCount: number;
   avgDeltaMs: number;
   finalGauge: number;
+  gaugeMode: GaugeMode;
+  failedOut: boolean;
+  failReason?: FailReason;
+  missLimit?: number;
+  failProgress?: number; // 關門時達成進度 0~100
   cleared: boolean;
   fullCombo: boolean;
   rank: ClearRank;

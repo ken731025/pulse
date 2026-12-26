@@ -55,10 +55,19 @@ export function loadSettings(): PlayerSettings {
       migratedFromLegacy = Boolean(raw);
     }
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<PlayerSettings>;
+    const parsed = JSON.parse(raw) as Omit<Partial<PlayerSettings>, 'gaugeMode'> & {
+      gaugeMode?: string;
+    };
+    // 相容舊版 arcade-hard 自動對應至 ex-hard
+    const normalizedGaugeMode =
+      parsed.gaugeMode === 'arcade-hard'
+        ? 'ex-hard'
+        : (parsed.gaugeMode as PlayerSettings['gaugeMode'] | undefined) ?? DEFAULT_SETTINGS.gaugeMode;
     const merged: PlayerSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      gaugeMode: normalizedGaugeMode,
+      survivalMissLimit: parsed.survivalMissLimit ?? DEFAULT_SETTINGS.survivalMissLimit,
       keyBindings: {
         '5k+s': {
           ...DEFAULT_SETTINGS.keyBindings['5k+s'],

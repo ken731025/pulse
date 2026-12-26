@@ -1,6 +1,7 @@
 import type { ChartNote, PulseChart } from '../types/chart';
 import type {
   ClearRank,
+  FailReason,
   GaugeMode,
   JudgeCounts,
   JudgeEvent,
@@ -31,6 +32,7 @@ export interface LanePressOutcome {
 export class GameEngine {
   public readonly chart: PulseChart;
   public readonly gaugeMode: GaugeMode;
+  public readonly missLimit: number;
   public readonly notes: RuntimeNote[];
 
   public score = 0;
@@ -38,7 +40,10 @@ export class GameEngine {
   public combo = 0;
   public maxCombo = 0;
   public gauge: number;
+  public missUsed = 0;
   public failedOut = false;
+  public failReason?: FailReason;
+  public failProgress?: number;
 
   public counts: JudgeCounts = {
     'P-GREAT': 0,
@@ -63,9 +68,14 @@ export class GameEngine {
   private lastSampledBucket = -1;
   private readonly totalJudgeUnits: number;
 
-  constructor(chart: PulseChart, gaugeMode: GaugeMode = 'bm98-normal') {
+  constructor(
+    chart: PulseChart,
+    gaugeMode: GaugeMode = 'bm98-normal',
+    survivalMissLimit = 15
+  ) {
     this.chart = chart;
     this.gaugeMode = gaugeMode;
+    this.missLimit = Math.max(1, Math.round(survivalMissLimit));
     this.notes = chart.notes
       .map((n) => ({ ...n, state: 'pending' as NoteRuntimeState }))
       .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
@@ -74,7 +84,12 @@ export class GameEngine {
     this.lanePressed = new Array(laneCount).fill(false);
     this.laneFlashTime = new Array(laneCount).fill(-9999);
 
-    this.gauge = gaugeMode === 'arcade-hard' ? 100 : gaugeMode === 'practice-nofail' ? 50 : 20;
+    this.gauge =
+      gaugeMode === 'ex-hard' || gaugeMode === 'survival'
+        ? 100
+        : gaugeMode === 'practice-nofail'
+        ? 50
+        : 20;
 
     // 計算總判定單位（單鍵 = 1、長押起點+終點 = 2）
     let units = 0;
@@ -282,11 +297,48 @@ export class GameEngine {
     };
   }
 
+  public get remainingMisses(): number {
+    return Math.max(0, this.missLimit - this.missUsed);
+  }
+
+  public get isDanger(): boolean {
+    if (this.failedOut) return true;
+    if (this.gaugeMode === 'survival') {
+      return this.remainingMisses <= Math.min(4, Math.ceil(this.missLimit * 0.25));
+    }
+    if (this.gaugeMode === 'ex-hard') {
+      return this.gauge < 30;
+    }
+    return false;
+  }
+
   private updateGauge(grade: JudgeGrade): void {
     // 動態縮放讓曲目音符多寡都能合理充血至 80% 以上
     const densityScale = Math.max(0.45, Math.min(1.6, 180 / this.totalJudgeUnits));
 
-    if (this.gaugeMode === 'bm98-normal') {
+    if (this.gaugeMode === 'survival') {
+      if (grade === 'BAD' || grade === 'POOR') {
+        this.missUsed++;
+      }
+      this.gauge = Math.max(0, (this.remainingMisses / this.missLimit) * 100);
+      if (this.remainingMisses <= 0 && !this.failedOut) {
+        this.failedOut = true;
+        this.failReason = 'MISS_LIMIT';
+      }
+    } else if (this.gaugeMode === 'ex-hard') {
+      const deltaMap: Record<JudgeGrade, number> = {
+        'P-GREAT': 0.35,
+        GREAT: 0.15,
+        GOOD: 0,
+        BAD: -9.0,
+        POOR: -14.0,
+      };
+      this.gauge = Math.max(0, Math.min(100, this.gauge + deltaMap[grade]));
+      if (this.gauge <= 0 && !this.failedOut) {
+        this.failedOut = true;
+        this.failReason = 'GAUGE_ZERO';
+      }
+    } else if (this.gaugeMode === 'bm98-normal') {
       const deltaMap: Record<JudgeGrade, number> = {
         'P-GREAT': 1.55 * densityScale,
         GREAT: 1.1 * densityScale,
@@ -295,18 +347,6 @@ export class GameEngine {
         POOR: -6.0,
       };
       this.gauge = Math.max(2, Math.min(100, this.gauge + deltaMap[grade]));
-    } else if (this.gaugeMode === 'arcade-hard') {
-      const deltaMap: Record<JudgeGrade, number> = {
-        'P-GREAT': 0.45,
-        GREAT: 0.25,
-        GOOD: 0,
-        BAD: -6.5,
-        POOR: -10.0,
-      };
-      this.gauge = Math.max(0, Math.min(100, this.gauge + deltaMap[grade]));
-      if (this.gauge <= 0) {
-        this.failedOut = true;
-      }
     } else {
       const deltaMap: Record<JudgeGrade, number> = {
         'P-GREAT': 1.2 * densityScale,
@@ -354,16 +394,19 @@ export class GameEngine {
           100
       ) / 100;
 
-    const rank = GameEngine.computeRank(finalAcc);
+    const rank = this.failedOut ? 'F' : GameEngine.computeRank(finalAcc);
     const cleared =
       this.gaugeMode === 'bm98-normal'
         ? this.gauge >= 80
-        : this.gaugeMode === 'arcade-hard'
+        : this.gaugeMode === 'survival' || this.gaugeMode === 'ex-hard'
         ? !this.failedOut && this.gauge > 0
         : finalAcc >= 50;
 
     const fullCombo =
-      this.counts.BAD === 0 && this.counts.POOR === 0 && this.maxCombo >= this.totalJudgeUnits;
+      !this.failedOut &&
+      this.counts.BAD === 0 &&
+      this.counts.POOR === 0 &&
+      this.maxCombo >= this.totalJudgeUnits;
 
     return {
       chartId: this.chart.id,
@@ -384,6 +427,11 @@ export class GameEngine {
       avgDeltaMs:
         this.deltaSamples > 0 ? Math.round((this.deltaSum / this.deltaSamples) * 10) / 10 : 0,
       finalGauge: Math.round(this.gauge * 10) / 10,
+      gaugeMode: this.gaugeMode,
+      failedOut: this.failedOut,
+      failReason: this.failReason,
+      missLimit: this.gaugeMode === 'survival' ? this.missLimit : undefined,
+      failProgress: this.failProgress,
       cleared,
       fullCombo,
       rank,

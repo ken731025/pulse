@@ -4,11 +4,13 @@ import {
   Disc3,
   Edit3,
   Film,
+  Flame,
   FolderOpen,
   Music2,
   PanelLeft,
   Play,
   Settings,
+  ShieldAlert,
   Sparkles,
   Upload,
   Youtube,
@@ -22,7 +24,7 @@ import {
   type ImportedMediaBundle,
 } from '../parsers/MediaLoader';
 import type { DifficultyName, KeyMode, LayoutMode, PulseChart } from '../types/chart';
-import { formatKeyCode, type BestRecord, type PlayerSettings } from '../types/game';
+import { formatKeyCode, type BestRecord, type GaugeMode, type PlayerSettings } from '../types/game';
 
 interface SongSelectProps {
   charts: PulseChart[];
@@ -753,6 +755,103 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                     </div>
                   </button>
                 </div>
+              </div>
+
+              {/* 關卡血條難度選擇器（支援關門挑戰模式） */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 14,
+                  background: 'rgba(7,11,22,0.72)',
+                  border: `1px solid ${
+                    settings.gaugeMode === 'survival' || settings.gaugeMode === 'ex-hard'
+                      ? 'rgba(244,63,94,0.52)'
+                      : 'rgba(56,189,248,0.2)'
+                  }`,
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: 8,
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ fontSize: 12, color: '#cbd5e1', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Flame size={14} color={settings.gaugeMode === 'survival' || settings.gaugeMode === 'ex-hard' ? '#fb7185' : '#38bdf8'} />
+                    關卡難度規則（套用於全曲目）
+                  </span>
+                  {(settings.gaugeMode === 'survival' || settings.gaugeMode === 'ex-hard') && (
+                    <span className="badge" style={{ background: 'rgba(244,63,94,0.24)', color: '#fda4af' }}>
+                      <ShieldAlert size={11} /> 失誤過多強制關門
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                  {(
+                    [
+                      ['practice-nofail', '練習觀影', '不關門', '#34d399'],
+                      ['bm98-normal', 'BM98標準', '80%過關', '#38bdf8'],
+                      ['survival', 'SURVIVAL', `${settings.survivalMissLimit}失誤關門`, '#fb923c'],
+                      ['ex-hard', 'EX-HARD', '歸零關門', '#f43f5e'],
+                    ] as [GaugeMode, string, string, string][]
+                  ).map(([mode, title, sub, accent]) => {
+                    const active = settings.gaugeMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        onClick={() => onUpdateSettings({ ...settings, gaugeMode: mode })}
+                        style={{
+                          padding: '7px 5px',
+                          borderRadius: 9,
+                          border: `1.5px solid ${active ? accent : 'rgba(148,163,184,0.2)'}`,
+                          background: active ? `${accent}22` : 'rgba(15,23,42,0.68)',
+                          boxShadow: active ? `0 0 14px ${accent}33` : 'none',
+                          color: active ? '#fff' : '#94a3b8',
+                          cursor: 'pointer',
+                          textAlign: 'center',
+                          transition: 'all 0.14s ease',
+                        }}
+                      >
+                        <div className="font-display" style={{ fontSize: 10.5, fontWeight: 700, color: active ? accent : '#cbd5e1' }}>
+                          {title}
+                        </div>
+                        <div style={{ fontSize: 10, marginTop: 2, opacity: 0.9 }}>{sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {settings.gaugeMode === 'survival' && (
+                  <div
+                    style={{
+                      marginTop: 9,
+                      paddingTop: 8,
+                      borderTop: '1px solid rgba(148,163,184,0.14)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span style={{ fontSize: 11, color: '#fed7aa' }}>容許 MISS 次數（BAD/POOR 扣 1）：</span>
+                    <div className="pill-toggle">
+                      {[5, 10, 15, 20].map((lim) => (
+                        <button
+                          key={lim}
+                          style={{ padding: '3px 8px', fontSize: 11 }}
+                          className={settings.survivalMissLimit === lim ? 'active-pink' : ''}
+                          onClick={() => onUpdateSettings({ ...settings, survivalMissLimit: lim })}
+                        >
+                          {lim}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 快捷流速與鍵位提醒 */}

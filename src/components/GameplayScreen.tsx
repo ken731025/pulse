@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BarChart3,
   Columns2,
   PanelLeft,
   Pause,
   Play,
   RotateCcw,
+  ShieldAlert,
   Sliders,
   XCircle,
 } from 'lucide-react';
@@ -32,6 +35,9 @@ interface HudSnapshot {
   exScore: number;
   combo: number;
   gauge: number;
+  remainingMisses: number;
+  missLimit: number;
+  isDanger: boolean;
   accuracy: number;
   progress: number;
   currentTimeMs: number;
@@ -74,6 +80,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   const [loadingMsg, setLoadingMsg] = useState<string>('正在初始化音訊與影片資源...');
   const [paused, setPaused] = useState(false);
+  const [closedResult, setClosedResult] = useState<PlayResult | null>(null);
+  const [runNonce, setRunNonce] = useState(0);
   const pausedRef = useRef(false);
   const finishedRef = useRef(false);
 
@@ -87,7 +95,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     score: 0,
     exScore: 0,
     combo: 0,
-    gauge: settings.gaugeMode === 'arcade-hard' ? 100 : 20,
+    gauge: settings.gaugeMode === 'ex-hard' || settings.gaugeMode === 'survival' ? 100 : 20,
+    remainingMisses: settings.survivalMissLimit,
+    missLimit: settings.survivalMissLimit,
+    isDanger: false,
     accuracy: 100,
     progress: 0,
     currentTimeMs: -1800,
@@ -113,11 +124,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     setYtDurationMs(chart.durationMs);
     setYtNeedsClick(false);
 
-    const engine = new GameEngine(chart, settingsRef.current.gaugeMode);
+    const engine = new GameEngine(
+      chart,
+      settingsRef.current.gaugeMode,
+      settingsRef.current.survivalMissLimit
+    );
     engineRef.current = engine;
     finishedRef.current = false;
     pausedRef.current = false;
     setPaused(false);
+    setClosedResult(null);
 
     const initResources = async () => {
       try {
@@ -326,15 +342,41 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               exScore: engine.exScore,
               combo: engine.combo,
               gauge: engine.gauge,
+              remainingMisses: engine.remainingMisses,
+              missLimit: engine.missLimit,
+              isDanger: engine.isDanger,
               accuracy: engine.getAccuracy(),
               progress: Math.max(0, Math.min(1, rawSongMs / Math.max(1, activeDurationMs))),
               currentTimeMs: rawSongMs,
             });
           }
 
-          // 判斷是否曲終或嚴格模式失敗
+          // 判斷是否觸發關門失敗或曲終
           if (!finishedRef.current && !pausedRef.current) {
-            if (engine.failedOut || (!ytActive && rawSongMs >= activeDurationMs + 800)) {
+            if (engine.failedOut) {
+              finishedRef.current = true;
+              const failPct = Math.max(
+                0,
+                Math.min(100, Math.round((rawSongMs / Math.max(1, activeDurationMs)) * 100))
+              );
+              engine.failProgress = failPct;
+              sharedAudioEngine.stop();
+              ytCtrlRef.current?.pause();
+              if (videoRef.current && !videoRef.current.paused) {
+                videoRef.current.pause();
+              }
+              sharedAudioEngine.playFailShutterSound();
+              setHud((prev) => ({
+                ...prev,
+                gauge: 0,
+                remainingMisses: 0,
+                isDanger: true,
+                progress: failPct / 100,
+              }));
+              setClosedResult(engine.buildResult());
+              return;
+            }
+            if (!ytActive && rawSongMs >= activeDurationMs + 800) {
               finishedRef.current = true;
               sharedAudioEngine.stop();
               ytCtrlRef.current?.pause();
@@ -367,7 +409,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
       bmsBgaUrlsRef.current = [];
     };
-  }, [chart, startFromMs, onComplete]);
+  }, [chart, startFromMs, onComplete, runNonce]);
 
   // 統一的軌道按下 / 放開觸發器（鍵盤與多點觸控共用）
   const triggerLaneDown = (lane: number) => {
@@ -605,18 +647,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   };
 
   const handleRestart = () => {
-    const freshEngine = new GameEngine(chart, settingsRef.current.gaugeMode);
-    engineRef.current = freshEngine;
-    finishedRef.current = false;
-    pausedRef.current = false;
-    setPaused(false);
-    if (isYouTube && ytCtrlRef.current) {
-      ytCtrlRef.current.seekToSec(startFromMs / 1000);
-      ytCtrlRef.current.play();
-    } else {
-      sharedAudioEngine.stop();
-      sharedAudioEngine.start(1800, startFromMs, 1.0);
-    }
+    sharedAudioEngine.unlockForMobile();
+    setRunNonce((n) => n + 1);
   };
 
   // 分段式 BM98 Groove Gauge（共 50 格，前 40 格青色、80%+ 亮紅/綠霓虹）
@@ -780,6 +812,39 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </div>
       )}
 
+      {/* DANGER 危險紅光脈動警報（剩餘容許失誤不足或 EX-HARD 血量低於 30%） */}
+      {hud.isDanger && !closedResult && !loadingMsg && (
+        <>
+          <div className="danger-vignette" />
+          <div
+            style={{
+              position: 'absolute',
+              top: compactHud ? 44 : 58,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 18,
+              padding: '3px 12px',
+              borderRadius: 99,
+              background: 'rgba(225, 29, 72, 0.88)',
+              border: '1px solid #fda4af',
+              boxShadow: '0 0 16px rgba(244, 63, 94, 0.8)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              pointerEvents: 'none',
+            }}
+            className="animate-pulse-glow"
+          >
+            <AlertTriangle size={13} color="#fef08a" />
+            <span className="font-display" style={{ fontSize: 11, fontWeight: 900, color: '#fff' }}>
+              {settings.gaugeMode === 'survival'
+                ? `DANGER // 僅剩 ${hud.remainingMisses} 次容錯`
+                : `DANGER // EX-HARD ${Math.round(hud.gauge)}%`}
+            </span>
+          </div>
+        </>
+      )}
+
       {/* 頂部精簡 HUD 資訊列 */}
       <div
         style={{
@@ -892,50 +957,134 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           zIndex: 15,
         }}
       >
-        {/* 左側：Groove Gauge 50 格發光血條 */}
+        {/* 左側：Groove Gauge / SURVIVAL 剩餘生命格 / EX-HARD 紅血條 */}
         <div style={{ flex: 1.4, maxWidth: 560 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, marginBottom: compactHud ? 2 : 4 }}>
-            <span className="font-display" style={{ color: '#94a3b8' }}>
-              GROOVE GAUGE {!compactHud && settings.gaugeMode === 'bm98-normal' ? '(80% CLEAR)' : ''}
-            </span>
-            <span
-              className="font-display"
-              style={{
-                color: hud.gauge >= 80 ? '#34d399' : '#38bdf8',
-                fontWeight: 700,
-              }}
-            >
-              {Math.round(hud.gauge)}%
-            </span>
-          </div>
-          <div style={{ display: 'flex', gap: 2, height: compactHud ? 12 : 18 }}>
-            {Array.from({ length: gaugeSegments }).map((_, i) => {
-              const isClearZone = i >= 40;
-              const active = i < filledSegments;
-              const bg = active
-                ? isClearZone
-                  ? '#f43f5e'
-                  : '#22d3ee'
-                : isClearZone
-                ? 'rgba(244, 63, 94, 0.16)'
-                : 'rgba(30, 41, 59, 0.8)';
-              return (
-                <div
-                  key={i}
+          {settings.gaugeMode === 'survival' ? (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, marginBottom: compactHud ? 2 : 4 }}>
+                <span className="font-display" style={{ color: hud.isDanger ? '#fb7185' : '#fdba74', fontWeight: 700 }}>
+                  SURVIVAL // 剩餘容許 MISS
+                </span>
+                <span
+                  className="font-display"
                   style={{
-                    flex: 1,
-                    borderRadius: 2,
-                    background: bg,
-                    boxShadow: active
-                      ? isClearZone
-                        ? '0 0 8px rgba(244,63,94,0.85)'
-                        : '0 0 6px rgba(34,211,238,0.6)'
-                      : 'none',
+                    color: hud.isDanger ? '#f43f5e' : '#facc15',
+                    fontWeight: 900,
                   }}
-                />
-              );
-            })}
-          </div>
+                >
+                  {hud.remainingMisses} / {hud.missLimit}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 3, height: compactHud ? 12 : 18 }}>
+                {Array.from({ length: hud.missLimit }).map((_, i) => {
+                  const active = i < hud.remainingMisses;
+                  const dangerBar = hud.isDanger;
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        flex: 1,
+                        borderRadius: 3,
+                        background: active
+                          ? dangerBar
+                            ? '#f43f5e'
+                            : 'linear-gradient(180deg, #fde047, #f97316)'
+                          : 'rgba(30, 41, 59, 0.8)',
+                        boxShadow: active
+                          ? dangerBar
+                            ? '0 0 10px rgba(244,63,94,0.9)'
+                            : '0 0 8px rgba(249,115,22,0.75)'
+                          : 'none',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </>
+          ) : settings.gaugeMode === 'ex-hard' ? (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, marginBottom: compactHud ? 2 : 4 }}>
+                <span className="font-display" style={{ color: '#fda4af', fontWeight: 700 }}>
+                  EX-HARD GAUGE (歸零強制關門)
+                </span>
+                <span
+                  className="font-display"
+                  style={{
+                    color: hud.isDanger ? '#f43f5e' : '#fde047',
+                    fontWeight: 900,
+                  }}
+                >
+                  {Math.round(hud.gauge)}%
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 2, height: compactHud ? 12 : 18 }}>
+                {Array.from({ length: gaugeSegments }).map((_, i) => {
+                  const active = i < filledSegments;
+                  const bg = active
+                    ? i < 15
+                      ? '#ef4444'
+                      : 'linear-gradient(180deg, #fde047, #f43f5e)'
+                    : 'rgba(69, 10, 10, 0.55)';
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        flex: 1,
+                        borderRadius: 2,
+                        background: bg,
+                        boxShadow: active ? '0 0 8px rgba(244,63,94,0.75)' : 'none',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, marginBottom: compactHud ? 2 : 4 }}>
+                <span className="font-display" style={{ color: '#94a3b8' }}>
+                  GROOVE GAUGE {!compactHud && settings.gaugeMode === 'bm98-normal' ? '(80% CLEAR)' : ''}
+                </span>
+                <span
+                  className="font-display"
+                  style={{
+                    color: hud.gauge >= 80 ? '#34d399' : '#38bdf8',
+                    fontWeight: 700,
+                  }}
+                >
+                  {Math.round(hud.gauge)}%
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 2, height: compactHud ? 12 : 18 }}>
+                {Array.from({ length: gaugeSegments }).map((_, i) => {
+                  const isClearZone = i >= 40;
+                  const active = i < filledSegments;
+                  const bg = active
+                    ? isClearZone
+                      ? '#f43f5e'
+                      : '#22d3ee'
+                    : isClearZone
+                    ? 'rgba(244, 63, 94, 0.16)'
+                    : 'rgba(30, 41, 59, 0.8)';
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        flex: 1,
+                        borderRadius: 2,
+                        background: bg,
+                        boxShadow: active
+                          ? isClearZone
+                            ? '0 0 8px rgba(244,63,94,0.85)'
+                            : '0 0 6px rgba(34,211,238,0.6)'
+                          : 'none',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
 
         {/* 中間：曲目進度條（直向窄螢幕隱藏以保留血條寬度） */}
@@ -995,6 +1144,130 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             LOADING STAGE...
           </div>
           <div style={{ color: '#94a3b8', fontSize: 14 }}>{loadingMsg}</div>
+        </div>
+      )}
+
+      {/* 街機雙開鐵閘門強制關門演出（TRACK CLOSED） */}
+      {closedResult && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 45,
+            overflow: 'hidden',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div className="shutter-door-top" />
+          <div className="shutter-door-bottom" />
+
+          <div
+            className="glass-panel shutter-card"
+            style={{
+              position: 'relative',
+              zIndex: 2,
+              width: 'min(480px, 94vw)',
+              borderRadius: 20,
+              padding: '24px 26px',
+              border: '2px solid rgba(244, 63, 94, 0.85)',
+              boxShadow: '0 0 50px rgba(244, 63, 94, 0.45)',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <div
+                style={{
+                  width: 54,
+                  height: 54,
+                  borderRadius: '50%',
+                  background: 'rgba(244, 63, 94, 0.22)',
+                  border: '2px solid #f43f5e',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 0 24px rgba(244,63,94,0.65)',
+                }}
+              >
+                <ShieldAlert size={30} color="#fb7185" />
+              </div>
+            </div>
+
+            <div>
+              <div
+                className="font-display"
+                style={{
+                  fontSize: 30,
+                  fontWeight: 900,
+                  color: '#fb7185',
+                  textShadow: '0 0 20px rgba(244, 63, 94, 0.75)',
+                }}
+              >
+                TRACK CLOSED
+              </div>
+              <div style={{ fontSize: 13, color: '#fecdd3', marginTop: 4, fontWeight: 700 }}>
+                {closedResult.failReason === 'MISS_LIMIT'
+                  ? `失誤已達上限 (${closedResult.missLimit} 次 BAD / POOR)，曲目已強制關閉！`
+                  : 'EX-HARD 血量已歸零，曲目已強制關閉！'}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 8,
+                padding: 10,
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.75)',
+                border: '1px solid rgba(244,63,94,0.28)',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>達成進度</div>
+                <div className="font-display" style={{ fontSize: 18, color: '#facc15', marginTop: 2 }}>
+                  {Math.round(closedResult.failProgress ?? 0)}%
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>MAX COMBO</div>
+                <div className="font-display" style={{ fontSize: 18, color: '#38bdf8', marginTop: 2 }}>
+                  {closedResult.maxCombo}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>失誤數</div>
+                <div className="font-display" style={{ fontSize: 18, color: '#fb7185', marginTop: 2 }}>
+                  {closedResult.counts.BAD + closedResult.counts.POOR}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button className="neon-btn neon-btn-primary" onClick={handleRestart}>
+                <RotateCcw size={16} /> 立即重試本曲
+              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <button
+                  className="neon-btn"
+                  onClick={() => onComplete(closedResult)}
+                >
+                  <BarChart3 size={15} /> 查看失敗結算
+                </button>
+                <button
+                  className="neon-btn neon-btn-ghost"
+                  onClick={onExit}
+                >
+                  <XCircle size={15} /> 返回選歌大廳
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

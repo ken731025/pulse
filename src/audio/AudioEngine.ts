@@ -328,6 +328,64 @@ export class AudioEngine {
     osc.stop(ctx.currentTime + 0.06);
   }
 
+  /**
+   * 合成經典街機「鐵閘門重擊關閉 + 唱片煞車斷電」音效
+   */
+  public playFailShutterSound(): void {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+    const dest = this.masterGain ?? ctx.destination;
+
+    // 1. 唱片急降斷電煞車音 (Vinyl Power-Down)
+    const brakeOsc = ctx.createOscillator();
+    const brakeGain = ctx.createGain();
+    brakeOsc.type = 'sawtooth';
+    brakeOsc.frequency.setValueAtTime(520, now);
+    brakeOsc.frequency.exponentialRampToValueAtTime(42, now + 0.65);
+    brakeGain.gain.setValueAtTime(0.28, now);
+    brakeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    brakeOsc.connect(brakeGain);
+    brakeGain.connect(dest);
+    brakeOsc.start(now);
+    brakeOsc.stop(now + 0.75);
+
+    // 2. 低頻重金屬鐵閘門重擊 (Heavy Shutter Slam at +0.18s)
+    const slamTime = now + 0.16;
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(125, slamTime);
+    subOsc.frequency.exponentialRampToValueAtTime(28, slamTime + 0.32);
+    subGain.gain.setValueAtTime(0.65, slamTime);
+    subGain.gain.exponentialRampToValueAtTime(0.001, slamTime + 0.36);
+    subOsc.connect(subGain);
+    subGain.connect(dest);
+    subOsc.start(slamTime);
+    subOsc.stop(slamTime + 0.38);
+
+    // 3. 金屬碰撞雜訊衝擊
+    const len = Math.floor(ctx.sampleRate * 0.28);
+    const noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-t * 14);
+    }
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 680;
+    bp.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.45, slamTime);
+    nGain.gain.exponentialRampToValueAtTime(0.001, slamTime + 0.28);
+    noiseSrc.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(dest);
+    noiseSrc.start(slamTime);
+  }
+
   private schedulePlaybackFrom(songMs: number): void {
     const ctx = this.ctx;
     if (!ctx) return;

@@ -318,3 +318,107 @@ select {
     gap: 10px;
   }
 }
+
+/* 關門模式 DANGER 警報與街機雙開鐵閘門動畫 */
+@keyframes dangerPulse {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes shutterTopClose {
+  0% {
+    transform: translateY(-100%);
+  }
+  75% {
+    transform: translateY(0%);
+  }
+  86% {
+    transform: translateY(-3%);
+  }
+  100% {
+    transform: translateY(0%);
+  }
+}
+
+@keyframes shutterBottomClose {
+  0% {
+    transform: translateY(100%);
+  }
+  75% {
+    transform: translateY(0%);
+  }
+  86% {
+    transform: translateY(3%);
+  }
+  100% {
+    transform: translateY(0%);
+  }
+}
+
+@keyframes shutterCardPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.danger-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12;
+  box-shadow: inset 0 0 70px rgba(244, 63, 94, 0.72), inset 0 0 22px rgba(239, 68, 68, 0.95);
+  animation: dangerPulse 0.72s ease-in-out infinite;
+}
+
+.shutter-door-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(244, 63, 94, 0.24) 0px,
+      rgba(244, 63, 94, 0.24) 18px,
+      rgba(15, 23, 42, 0.92) 18px,
+      rgba(15, 23, 42, 0.92) 36px
+    ),
+    linear-gradient(180deg, #0b0d17 0%, #181024 100%);
+  border-bottom: 4px solid #f43f5e;
+  box-shadow: 0 10px 40px rgba(244, 63, 94, 0.55);
+  animation: shutterTopClose 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.shutter-door-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(244, 63, 94, 0.24) 0px,
+      rgba(244, 63, 94, 0.24) 18px,
+      rgba(15, 23, 42, 0.92) 18px,
+      rgba(15, 23, 42, 0.92) 36px
+    ),
+    linear-gradient(0deg, #0b0d17 0%, #181024 100%);
+  border-top: 4px solid #f43f5e;
+  box-shadow: 0 -10px 40px rgba(244, 63, 94, 0.55);
+  animation: shutterBottomClose 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.shutter-card {
+  animation: shutterCardPop 0.28s ease-out 0.26s both;
+}

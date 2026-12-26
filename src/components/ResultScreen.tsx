@@ -98,14 +98,41 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                   border: `1px solid ${result.cleared ? '#34d399' : '#fb7185'}`,
                 }}
               >
-                {result.fullCombo
+                {result.failedOut
+                  ? `TRACK CLOSED AT ${Math.round(result.failProgress ?? 0)}%`
+                  : result.fullCombo
                   ? 'FULL COMBO !!'
                   : result.cleared
-                  ? 'STAGE CLEAR'
+                  ? result.gaugeMode === 'ex-hard'
+                    ? 'EX-HARD CLEAR !!'
+                    : result.gaugeMode === 'survival'
+                    ? 'SURVIVAL CLEAR !'
+                    : 'STAGE CLEAR'
                   : 'STAGE FAILED'}
               </span>
               <span className="badge" style={{ background: 'rgba(56,189,248,0.16)', color: '#7dd3fc' }}>
                 {result.keyMode.toUpperCase()} / {result.difficulty} Lv.{result.level}
+              </span>
+              <span
+                className="badge"
+                style={{
+                  background:
+                    result.gaugeMode === 'ex-hard' || result.gaugeMode === 'survival'
+                      ? 'rgba(244,63,94,0.22)'
+                      : 'rgba(148,163,184,0.18)',
+                  color:
+                    result.gaugeMode === 'ex-hard' || result.gaugeMode === 'survival'
+                      ? '#fda4af'
+                      : '#cbd5e1',
+                }}
+              >
+                {result.gaugeMode === 'survival'
+                  ? `SURVIVAL (${result.missLimit ?? 15} MISS)`
+                  : result.gaugeMode === 'ex-hard'
+                  ? 'EX-HARD'
+                  : result.gaugeMode === 'practice-nofail'
+                  ? 'PRACTICE'
+                  : 'BM98 NORMAL'}
               </span>
             </div>
             <h1 className="font-display" style={{ margin: 0, fontSize: 28 }}>

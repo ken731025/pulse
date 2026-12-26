@@ -286,7 +286,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div>
-              <div style={{ fontSize: 13, marginBottom: 6 }}>血條規則 (Groove Gauge)</div>
+              <div style={{ fontSize: 13, marginBottom: 6 }}>關卡血條難度 (Gauge Mode)</div>
               <select
                 value={settings.gaugeMode}
                 onChange={(e) => update('gaugeMode', e.target.value as GaugeMode)}
@@ -299,10 +299,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   color: '#f8fafc',
                 }}
               >
-                <option value="bm98-normal">BM98 經典（20%起步，曲終達 80% 過關，不中途踢出）</option>
-                <option value="arcade-hard">街機嚴格模式（100%起步，歸零立即失敗）</option>
-                <option value="practice-nofail">輕鬆觀影練習（不扣死，自在欣賞影片）</option>
+                <option value="practice-nofail">輕鬆觀影練習（不會關門，自在欣賞影片）</option>
+                <option value="bm98-normal">BM98 經典（20%起步，曲終達 80% 過關）</option>
+                <option value="survival">SURVIVAL 關門（失誤達上限立即關閉曲目！）</option>
+                <option value="ex-hard">EX-HARD 地獄紅血條（100%起步，歸零立即關門！）</option>
               </select>
+
+              {settings.gaugeMode === 'survival' && (
+                <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: 12, color: '#fda4af' }}>容許失誤上限 (BAD + POOR)</span>
+                  <div className="pill-toggle">
+                    {[5, 10, 15, 20].map((lim) => (
+                      <button
+                        key={lim}
+                        className={settings.survivalMissLimit === lim ? 'active-pink' : ''}
+                        style={{ padding: '4px 9px', fontSize: 11 }}
+                        onClick={() => update('survivalMissLimit', lim)}
+                      >
+                        {lim}次
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: 16, fontSize: 13 }}>

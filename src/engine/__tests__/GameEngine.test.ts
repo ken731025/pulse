@@ -62,19 +62,57 @@ describe('GameEngine', () => {
     expect(result.fullCombo).toBe(false);
   });
 
-  it('漏按超過 150ms 自動判 POOR 並於街機嚴格模式歸零觸發 failedOut', () => {
-    const notes = Array.from({ length: 12 }, (_, i) => ({
+  it('漏按超過 150ms 自動判 POOR 並於 EX-HARD 地獄模式歸零觸發 failedOut', () => {
+    const notes = Array.from({ length: 10 }, (_, i) => ({
       id: `m-${i}`,
       lane: 1,
       timeMs: 500 + i * 200,
     }));
-    const engine = new GameEngine(createMockChart(notes), 'arcade-hard');
-    engine.update(4000, 4000, 0.016);
+    const engine = new GameEngine(createMockChart(notes), 'ex-hard');
+    // 10 次 POOR 各扣 14% => 歸零
+    engine.update(3500, 3500, 0.016);
 
-    expect(engine.counts.POOR).toBe(12);
+    expect(engine.counts.POOR).toBe(10);
     expect(engine.gauge).toBe(0);
+    expect(engine.isDanger).toBe(true);
     expect(engine.failedOut).toBe(true);
-    expect(engine.buildResult().cleared).toBe(false);
+    expect(engine.failReason).toBe('GAUGE_ZERO');
+    const res = engine.buildResult();
+    expect(res.cleared).toBe(false);
+    expect(res.rank).toBe('F');
+  });
+
+  it('SURVIVAL 關門模式：GOOD 不扣命、BAD/POOR 達上限立即觸發 MISS_LIMIT 關門', () => {
+    const notes = Array.from({ length: 7 }, (_, i) => ({
+      id: `s-${i}`,
+      lane: 1,
+      timeMs: 500 + i * 300,
+    }));
+    const engine = new GameEngine(createMockChart(notes), 'survival', 5);
+    expect(engine.remainingMisses).toBe(5);
+    expect(engine.isDanger).toBe(false);
+
+    // 第 1 顆按出 GOOD (+70ms) => 不扣命
+    engine.handleLaneDown(1, 570, 570);
+    expect(engine.remainingMisses).toBe(5);
+
+    // 第 2 顆按出 BAD (+115ms) => 扣 1 命 (剩 4 命)
+    engine.handleLaneDown(1, 915, 915);
+    expect(engine.remainingMisses).toBe(4);
+    expect(engine.failedOut).toBe(false);
+
+    // 接著故意漏按後面 4 顆 => 累積 5 次失誤瞬間關門
+    engine.update(2500, 2500, 0.016);
+    expect(engine.remainingMisses).toBe(0);
+    expect(engine.isDanger).toBe(true);
+    expect(engine.failedOut).toBe(true);
+    expect(engine.failReason).toBe('MISS_LIMIT');
+
+    const result = engine.buildResult();
+    expect(result.gaugeMode).toBe('survival');
+    expect(result.failedOut).toBe(true);
+    expect(result.cleared).toBe(false);
+    expect(result.rank).toBe('F');
   });
 
   it('正確處理長押音符：按到底完成與提早放開斷連', () => {
