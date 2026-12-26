@@ -215,19 +215,19 @@ export class YouTubePlayerController {
     const rawSec = this.player.getCurrentTime();
     const rawMs = rawSec * 1000;
 
-    // 當 YouTube 內部時鐘推進新刻度時校正漂移
+    // 柔和鎖相平滑校正：避免 YouTube getCurrentTime() 每 200ms 跳動導致音符抽搐卡頓
     if (Math.abs(rawSec - this.lastRawYtSec) > 0.001) {
       this.lastRawYtSec = rawSec;
       const drift = rawMs - predictedMs;
-      if (Math.abs(drift) > 160) {
-        // 大幅跳轉（例如 seek）直接重置錨點
+      if (Math.abs(drift) > 320) {
+        // 大幅跳轉（seek / 緩衝恢復）直接對齊
         this.anchorSongMs = rawMs;
         this.anchorPerfMs = now;
         return rawMs;
       }
-      if (Math.abs(drift) > 35) {
-        // 小幅漂移做 40% 平滑拉回避免視覺抖動
-        this.anchorSongMs = predictedMs + drift * 0.4;
+      if (Math.abs(drift) > 85) {
+        // 緩慢柔順拉回 12%，肉眼完全感受不到跳格抖動
+        this.anchorSongMs = predictedMs + drift * 0.12;
         this.anchorPerfMs = now;
         return this.anchorSongMs;
       }

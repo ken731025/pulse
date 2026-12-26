@@ -41,6 +41,7 @@ interface HudSnapshot {
   accuracy: number;
   progress: number;
   currentTimeMs: number;
+  fps: number;
 }
 
 export const GameplayScreen: React.FC<GameplayScreenProps> = ({
@@ -89,6 +90,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const [compactHud, setCompactHud] = useState(false);
   const [portraitMobile, setPortraitMobile] = useState(false);
   const layoutMetricsRef = useRef<LayoutMetrics | null>(null);
+  const canvasSizeRef = useRef<{ w: number; h: number }>({ w: window.innerWidth, h: window.innerHeight });
   const activeTouchesRef = useRef<Map<number, number>>(new Map());
   const activeMouseLaneRef = useRef<number | null>(null);
   const [hud, setHud] = useState<HudSnapshot>({
@@ -102,7 +104,35 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     accuracy: 100,
     progress: 0,
     currentTimeMs: -1800,
+    fps: 60,
   });
+
+  // 使用 ResizeObserver 快取 Canvas 尺寸，徹底消除每幀 getBoundingClientRect() 觸發 Reflow
+  useEffect(() => {
+    const canvas = trackCanvasRef.current;
+    if (!canvas) return;
+    const syncSize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, Math.round(rect.width));
+      const h = Math.max(1, Math.round(rect.height));
+      canvasSizeRef.current = { w, h };
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const tw = Math.round(w * dpr);
+      const th = Math.round(h * dpr);
+      if (canvas.width !== tw || canvas.height !== th) {
+        canvas.width = tw;
+        canvas.height = th;
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(canvas);
+    window.addEventListener('resize', syncSize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', syncSize);
+    };
+  }, []);
 
   // 根據設定同步音量
   useEffect(() => {
@@ -243,11 +273,21 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         let lastFrameTime = performance.now();
         let lastHudUpdate = 0;
         let lastRectSig = '';
+        let fpsFrames = 0;
+        let fpsLastMark = performance.now();
+        let currentFps = 60;
 
         const loop = (now: number) => {
           if (cancelled) return;
           const dtSec = Math.min(0.05, (now - lastFrameTime) / 1000);
           lastFrameTime = now;
+
+          fpsFrames++;
+          if (now - fpsLastMark >= 500) {
+            currentFps = Math.round((fpsFrames * 1000) / (now - fpsLastMark));
+            fpsFrames = 0;
+            fpsLastMark = now;
+          }
 
           const curSettings = settingsRef.current;
           const ytActive = Boolean(chart.youtubeVideoId && ytCtrlRef.current);
@@ -268,32 +308,24 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             engine.update(adjustedSongMs, now, dtSec);
           }
 
-          // 繪製主軌道 Canvas
+          // 繪製主軌道 Canvas（直接讀取 ResizeObserver 快取尺寸，零 Reflow）
           const canvas = trackCanvasRef.current;
           if (canvas) {
-            const dpr = window.devicePixelRatio || 1;
-            const rect = canvas.getBoundingClientRect();
-            const targetW = Math.round(rect.width * dpr);
-            const targetH = Math.round(rect.height * dpr);
-            if (canvas.width !== targetW || canvas.height !== targetH) {
-              canvas.width = targetW;
-              canvas.height = targetH;
-            }
-            const ctx = canvas.getContext('2d');
+            const { w: cssW, h: cssH } = canvasSizeRef.current;
+            const dpr = canvas.width / Math.max(1, cssW);
+            const ctx = canvas.getContext('2d', { alpha: true });
             if (ctx) {
-              ctx.save();
-              ctx.scale(dpr, dpr);
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
               const metrics = rendererRef.current.render(
                 ctx,
-                rect.width,
-                rect.height,
+                cssW,
+                cssH,
                 engine,
                 curSettings,
                 adjustedSongMs,
                 now,
                 dtSec
               );
-              ctx.restore();
               layoutMetricsRef.current = metrics;
 
               const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}`;
@@ -309,9 +341,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           // 繪製 Procedural BGA 或 BMS 圖片 BGA（僅非影片與非 YouTube 時）
           const bgaCanvas = bgaCanvasRef.current;
           if (bgaCanvas && !chart.videoUrl && !chart.youtubeVideoId) {
-            const rect = bgaCanvas.getBoundingClientRect();
-            const bw = Math.max(1, Math.round(rect.width));
-            const bh = Math.max(1, Math.round(rect.height));
+            const bw = Math.max(1, Math.round(layoutMetricsRef.current?.videoRect.w ?? 640));
+            const bh = Math.max(1, Math.round(layoutMetricsRef.current?.videoRect.h ?? 360));
             if (bgaCanvas.width !== bw || bgaCanvas.height !== bh) {
               bgaCanvas.width = bw;
               bgaCanvas.height = bh;
@@ -334,8 +365,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             }
           }
 
-          // 節流更新 React HUD
-          if (now - lastHudUpdate > 60) {
+          // 節流更新 React HUD（每 110ms 一次，大幅降低 DOM re-render 負擔）
+          if (now - lastHudUpdate > 110) {
             lastHudUpdate = now;
             setHud({
               score: engine.score,
@@ -348,6 +379,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               accuracy: engine.getAccuracy(),
               progress: Math.max(0, Math.min(1, rawSongMs / Math.max(1, activeDurationMs))),
               currentTimeMs: rawSongMs,
+              fps: currentFps,
             });
           }
 
@@ -682,15 +714,25 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       >
         {chart.youtubeVideoId ? (
           <div style={{ position: 'relative', width: '100%', height: '100%', background: '#000' }}>
+            {/* 移除直接套在 iframe 上的 CSS filter:brightness()，保留 Chrome 硬體影片直通合成 */}
             <div
               ref={ytContainerRef}
               style={{
                 width: '100%',
                 height: '100%',
-                filter: `brightness(${settings.videoBrightness})`,
                 pointerEvents: 'none',
               }}
             />
+            {settings.videoBrightness < 0.99 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: `rgba(0, 0, 0, ${Math.max(0, 1 - settings.videoBrightness)})`,
+                  pointerEvents: 'none',
+                }}
+              />
+            )}
             {ytStatus === 'buffering' && !loadingMsg && (
               <div
                 style={{
@@ -759,7 +801,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </div>
       </div>
 
-      {/* 中層：全畫面高幀率軌道、特效與多點觸控打擊 Canvas */}
+      {/* 中層：全畫面高幀率軌道、特效與多點觸控打擊 Canvas（獨立 GPU 合成層） */}
       <canvas
         ref={trackCanvasRef}
         style={{
@@ -768,6 +810,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           width: '100%',
           height: '100%',
           touchAction: 'none',
+          willChange: 'transform',
+          transform: 'translateZ(0)',
           zIndex: 5,
         }}
       />
@@ -1116,9 +1160,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </div>
           {!portraitMobile && (
             <div style={{ textAlign: 'right' }}>
-              <div style={{ fontSize: 9, color: '#94a3b8' }}>SPEED</div>
-              <div className="font-display" style={{ fontSize: compactHud ? 13 : 17, color: '#e2e8f0' }}>
-                {settings.hiSpeed.toFixed(1)}x
+              <div style={{ fontSize: 9, color: '#94a3b8' }}>FPS / SPD</div>
+              <div className="font-display" style={{ fontSize: compactHud ? 12 : 15, color: hud.fps >= 55 ? '#34d399' : '#facc15' }}>
+                {hud.fps} <span style={{ color: '#94a3b8', fontSize: 11 }}>• {settings.hiSpeed.toFixed(1)}x</span>
               </div>
             </div>
           )}

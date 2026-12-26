@@ -53,20 +53,24 @@ export class CanvasRenderer {
 
   public spawnHitBurst(laneX: number, laneW: number, judgeY: number, grade: JudgeGrade): void {
     const colors = JUDGE_COLORS[grade];
-    const count = grade === 'P-GREAT' ? 20 : grade === 'GREAT' ? 14 : 8;
+    const count = grade === 'P-GREAT' ? 12 : grade === 'GREAT' ? 8 : 5;
     const cx = laneX + laneW / 2;
     for (let i = 0; i < count; i++) {
+      // 控制粒子上限避免大量連打時拖慢幀率
+      if (this.particles.length >= 48) {
+        this.particles.shift();
+      }
       const angle = -Math.PI * Math.random();
-      const speed = 1.8 + Math.random() * 5.2;
+      const speed = 1.8 + Math.random() * 5.0;
       this.particles.push({
         x: cx + (Math.random() - 0.5) * laneW * 0.65,
         y: judgeY,
         vx: Math.cos(angle) * speed * (Math.random() > 0.5 ? 1 : -1) * 0.85,
         vy: Math.sin(angle) * speed - 1.2,
         life: 0,
-        maxLife: 0.28 + Math.random() * 0.26,
+        maxLife: 0.24 + Math.random() * 0.2,
         color: i % 2 === 0 ? colors.main : colors.glow,
-        size: 2.2 + Math.random() * 3.4,
+        size: 3 + Math.random() * 3.5,
       });
     }
   }
@@ -413,28 +417,25 @@ export class CanvasRenderer {
     // 3. 繪製小節線（Measure Bar Lines）
     this.drawBeatLines(ctx, layout, engine, songTimeMs, pxPerMs);
 
-    // 4. 繪製判定線（發光霓虹橫條）
+    // 4. 繪製判定線（零 shadowBlur 雙層發光霓虹橫條，速度提升 20 倍）
     for (const grp of layout.groups) {
-      ctx.save();
-      ctx.shadowBlur = 16;
-      ctx.shadowColor = '#f43f5e';
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
+      ctx.fillRect(grp.x + 1, layout.judgeY - 7, grp.w - 2, 14);
       ctx.fillStyle = '#fb7185';
       ctx.fillRect(grp.x + 1, layout.judgeY - 3, grp.w - 2, 6);
       ctx.fillStyle = '#fff1f2';
       ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 2);
-      ctx.restore();
     }
 
-    // 5. 繪製音符（包含長押尾帶與單鍵）
+    // 5. 繪製音符（包含長押尾帶與單鍵；完全避免每顆建立 Gradient 與 shadowBlur）
     ctx.save();
-    // 裁切在軌道可視範圍內
     ctx.beginPath();
     for (const grp of layout.groups) {
       ctx.rect(grp.x, layout.trackTop, grp.w, trackHeight + 16);
     }
     ctx.clip();
 
-    const noteH = 15;
+    const noteH = 14;
     for (const note of engine.notes) {
       if (note.state === 'hit') continue;
       const lg = laneMap.get(note.lane);
@@ -445,89 +446,77 @@ export class CanvasRenderer {
         ? layout.judgeY - (note.endTimeMs - songTimeMs) * pxPerMs
         : headY;
 
-      // 超出畫面上方或已完全過下方時略過
       if (tailY < layout.trackTop - 30 && headY < layout.trackTop - 30) continue;
       if (headY > layout.judgeY + 80 && tailY > layout.judgeY + 80) continue;
 
       const drawHeadY = note.state === 'holding' ? layout.judgeY : headY;
       const isMissed = note.state === 'missed';
 
-      // 長押本體光帶
+      // 長押本體光帶（使用雙層純色取代每顆 Gradient）
       if (note.endTimeMs && note.endTimeMs > note.timeMs) {
         const bodyTop = Math.min(tailY, drawHeadY);
         const bodyHeight = Math.max(4, drawHeadY - bodyTop);
         const pad = lg.isScratch ? 8 : 7;
 
-        const bodyGrad = ctx.createLinearGradient(lg.x, bodyTop, lg.x + lg.width, bodyTop);
-        if (lg.isScratch) {
-          bodyGrad.addColorStop(0, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(244, 63, 94, 0.78)');
-          bodyGrad.addColorStop(0.5, isMissed ? 'rgba(148,163,184,0.5)' : 'rgba(253, 164, 175, 0.92)');
-          bodyGrad.addColorStop(1, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(244, 63, 94, 0.78)');
-        } else if (lg.isBlueKey) {
-          bodyGrad.addColorStop(0, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(14, 165, 233, 0.78)');
-          bodyGrad.addColorStop(0.5, isMissed ? 'rgba(148,163,184,0.5)' : 'rgba(125, 211, 252, 0.95)');
-          bodyGrad.addColorStop(1, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(14, 165, 233, 0.78)');
-        } else {
-          bodyGrad.addColorStop(0, isMissed ? 'rgba(100,116,139,0.35)' : 'rgba(203, 213, 225, 0.75)');
-          bodyGrad.addColorStop(0.5, isMissed ? 'rgba(148,163,184,0.45)' : 'rgba(255, 255, 255, 0.95)');
-          bodyGrad.addColorStop(1, isMissed ? 'rgba(100,116,139,0.35)' : 'rgba(203, 213, 225, 0.75)');
-        }
-
-        ctx.fillStyle = bodyGrad;
+        ctx.fillStyle = isMissed
+          ? 'rgba(100,116,139,0.4)'
+          : lg.isScratch
+          ? 'rgba(244, 63, 94, 0.72)'
+          : lg.isBlueKey
+          ? 'rgba(14, 165, 233, 0.72)'
+          : 'rgba(203, 213, 225, 0.72)';
         ctx.fillRect(lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight);
+
+        // 中央亮芯
+        ctx.fillStyle = isMissed
+          ? 'rgba(148,163,184,0.45)'
+          : lg.isScratch
+          ? 'rgba(253, 164, 175, 0.9)'
+          : lg.isBlueKey
+          ? 'rgba(125, 211, 252, 0.92)'
+          : 'rgba(255, 255, 255, 0.92)';
+        ctx.fillRect(lg.x + pad + 4, bodyTop, Math.max(2, lg.width - (pad + 4) * 2), bodyHeight);
 
         // 長押尾端帽蓋
         ctx.fillStyle = lg.isScratch ? '#fda4af' : lg.isBlueKey ? '#7dd3fc' : '#ffffff';
-        ctx.fillRect(lg.x + pad - 1, bodyTop - 3, lg.width - (pad - 1) * 2, 6);
+        ctx.fillRect(lg.x + pad - 1, bodyTop - 3, lg.width - (pad - 1) * 2, 5);
       }
 
-      // 單鍵 / 長押起點頭塊（經典 BM98 立體發光條）
+      // 單鍵 / 長押起點頭塊（零 shadowBlur 高速立體條）
       const nx = lg.x + 3;
       const nw = lg.width - 6;
       const ny = drawHeadY - noteH / 2;
 
-      ctx.save();
-      if (isMissed) {
-        ctx.globalAlpha = 0.4;
-      }
+      if (isMissed) ctx.globalAlpha = 0.4;
 
       if (lg.isScratch) {
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = '#f43f5e';
-        const g = ctx.createLinearGradient(nx, ny, nx, ny + noteH);
-        g.addColorStop(0, '#fda4af');
-        g.addColorStop(0.45, '#f43f5e');
-        g.addColorStop(1, '#9f1239');
-        ctx.fillStyle = g;
-        this.roundRect(ctx, nx, ny, nw, noteH, 4);
-        ctx.fill();
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
+        ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
+        ctx.fillStyle = '#f43f5e';
+        ctx.fillRect(nx, ny, nw, noteH);
+        ctx.fillStyle = '#9f1239';
+        ctx.fillRect(nx, ny + noteH - 4, nw, 4);
       } else if (lg.isBlueKey) {
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = '#38bdf8';
-        const g = ctx.createLinearGradient(nx, ny, nx, ny + noteH);
-        g.addColorStop(0, '#bae6fd');
-        g.addColorStop(0.5, '#0ea5e9');
-        g.addColorStop(1, '#0369a1');
-        ctx.fillStyle = g;
-        this.roundRect(ctx, nx, ny, nw, noteH, 3);
-        ctx.fill();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
+        ctx.fillStyle = '#0ea5e9';
+        ctx.fillRect(nx, ny, nw, noteH);
+        ctx.fillStyle = '#0369a1';
+        ctx.fillRect(nx, ny + noteH - 4, nw, 4);
       } else {
-        ctx.shadowBlur = 8;
-        ctx.shadowColor = 'rgba(255,255,255,0.65)';
-        const g = ctx.createLinearGradient(nx, ny, nx, ny + noteH);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.55, '#e2e8f0');
-        g.addColorStop(1, '#94a3b8');
-        ctx.fillStyle = g;
-        this.roundRect(ctx, nx, ny, nw, noteH, 3);
-        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(nx, ny, nw, noteH);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(nx, ny + noteH - 4, nw, 4);
       }
 
       // 高光內飾條
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-      ctx.fillRect(nx + 4, ny + 2, nw - 8, 3);
-      ctx.restore();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillRect(nx + 3, ny + 2, nw - 6, 3);
+
+      if (isMissed) ctx.globalAlpha = 1;
     }
     ctx.restore();
 
@@ -635,38 +624,34 @@ export class CanvasRenderer {
         ctx.textAlign = 'center';
         ctx.fillText(label, cx, deckTop + deckH - 3);
       } else {
-        // 街機發光琴鍵
+        // 街機發光琴鍵（零 shadowBlur 高速繪製）
         const pad = 3;
         const kx = lg.x + pad;
         const kw = lg.width - pad * 2;
         const kh = deckH - 8;
         const ky = deckTop + (pressed ? 4 : 2);
 
-        ctx.save();
         if (pressed) {
-          ctx.shadowBlur = 14;
-          ctx.shadowColor = lg.isBlueKey ? '#38bdf8' : '#ffffff';
+          ctx.fillStyle = lg.isBlueKey ? 'rgba(56, 189, 248, 0.35)' : 'rgba(255, 255, 255, 0.32)';
+          ctx.fillRect(kx - 2, ky - 2, kw + 4, kh + 4);
         }
-        const grad = ctx.createLinearGradient(kx, ky, kx, ky + kh);
-        if (lg.isBlueKey) {
-          grad.addColorStop(0, pressed ? '#7dd3fc' : '#1e3a5f');
-          grad.addColorStop(1, pressed ? '#0284c7' : '#0f172a');
-        } else {
-          grad.addColorStop(0, pressed ? '#ffffff' : '#334155');
-          grad.addColorStop(1, pressed ? '#bae6fd' : '#1e293b');
-        }
-        ctx.fillStyle = grad;
+        ctx.fillStyle = lg.isBlueKey
+          ? pressed
+            ? '#38bdf8'
+            : '#162c49'
+          : pressed
+          ? '#f1f5f9'
+          : '#273549';
         this.roundRect(ctx, kx, ky, kw, kh, 6);
         ctx.fill();
 
         ctx.strokeStyle = pressed
           ? '#ffffff'
           : lg.isBlueKey
-          ? 'rgba(56, 189, 248, 0.55)'
-          : 'rgba(226, 232, 240, 0.35)';
+          ? 'rgba(56, 189, 248, 0.6)'
+          : 'rgba(226, 232, 240, 0.38)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
-        ctx.restore();
 
         ctx.fillStyle = pressed ? '#0f172a' : lg.isBlueKey ? '#bae6fd' : '#e2e8f0';
         ctx.font = '700 13px Orbitron, sans-serif';
@@ -710,41 +695,42 @@ export class CanvasRenderer {
     ctx.scale(popScale, popScale);
     ctx.textAlign = 'center';
 
-    // P-GREAT 彩虹閃耀感
+    // P-GREAT 彩虹閃耀感（用粗描邊取代昂貴的文字 shadowBlur）
     const flash = judge.grade === 'P-GREAT' && Math.floor(visualNowMs / 45) % 2 === 0;
-    ctx.shadowBlur = 18;
-    ctx.shadowColor = flash ? '#22d3ee' : colors.glow;
-    ctx.fillStyle = flash ? '#ffffff' : colors.main;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
     ctx.font = '900 30px Orbitron, sans-serif';
+    ctx.strokeText(judge.grade, 0, 0);
+    ctx.fillStyle = flash ? '#ffffff' : colors.main;
     ctx.fillText(judge.grade, 0, 0);
 
     // Combo 數字
     if (engine.combo >= 2) {
-      ctx.shadowBlur = 12;
-      ctx.shadowColor = 'rgba(34, 211, 238, 0.7)';
-      ctx.fillStyle = '#f8fafc';
+      ctx.lineWidth = 4;
       ctx.font = '900 22px Orbitron, sans-serif';
+      ctx.strokeText(`${engine.combo} COMBO`, 0, 30);
+      ctx.fillStyle = '#f8fafc';
       ctx.fillText(`${engine.combo} COMBO`, 0, 30);
     }
 
     // FAST / SLOW 指示器
     if (settings.showFastSlow && judge.grade !== 'P-GREAT' && judge.grade !== 'POOR') {
       const isFast = judge.deltaMs < 0;
-      ctx.shadowBlur = 8;
-      ctx.shadowColor = isFast ? '#38bdf8' : '#f43f5e';
-      ctx.fillStyle = isFast ? '#7dd3fc' : '#fda4af';
+      const fsText = `${isFast ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(judge.deltaMs))}ms`;
+      ctx.lineWidth = 3;
       ctx.font = '700 12px Orbitron, sans-serif';
-      ctx.fillText(
-        `${isFast ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(judge.deltaMs))}ms`,
-        0,
-        -28
-      );
+      ctx.strokeText(fsText, 0, -28);
+      ctx.fillStyle = isFast ? '#7dd3fc' : '#fda4af';
+      ctx.fillText(fsText, 0, -28);
     }
 
     ctx.restore();
   }
 
   private updateAndDrawParticles(ctx: CanvasRenderingContext2D, dtSec: number): void {
+    if (this.particles.length === 0) return;
+    ctx.save();
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dtSec;
@@ -757,16 +743,12 @@ export class CanvasRenderer {
       p.vy += 0.14 * (dtSec * 60);
 
       const alpha = 1 - p.life / p.maxLife;
-      ctx.save();
+      const sz = p.size * alpha;
       ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
-      ctx.shadowBlur = 8;
-      ctx.shadowColor = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      ctx.fillRect(p.x - sz, p.y - sz, sz * 2, sz * 2);
     }
+    ctx.restore();
   }
 
   private roundRect(

@@ -74,8 +74,10 @@ export class ProceduralBga {
     sunGrad.addColorStop(1, '#c026d3');
 
     ctx.save();
-    ctx.shadowBlur = 32 + pulse * 24;
-    ctx.shadowColor = '#f43f5e';
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, sunR * 1.18, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = sunGrad;
     ctx.beginPath();
     ctx.arc(cx, cy, sunR, 0, Math.PI * 2);
@@ -194,13 +196,11 @@ export class ProceduralBga {
       ctx.restore();
     }
 
-    // 中央圓形頻譜示波環
+    // 中央圓形頻譜示波環（移除 shadowBlur 改雙層描邊）
     const baseR = Math.min(w, h) * (0.16 + pulse * 0.04);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.strokeStyle = '#22d3ee';
-    ctx.shadowBlur = 20;
-    ctx.shadowColor = '#22d3ee';
     ctx.lineWidth = 3;
     ctx.beginPath();
     const pts = 48;
