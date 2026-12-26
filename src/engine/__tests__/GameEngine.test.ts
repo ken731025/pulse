@@ -115,6 +115,29 @@ describe('GameEngine', () => {
     expect(result.rank).toBe('F');
   });
 
+  it('trimNotesAfter 動態裁切超界音符與長押，且打完剩餘音符可正常達成 1,000,000 滿分與 Full Combo', () => {
+    const chart = createMockChart([
+      { id: 't1', lane: 1, timeMs: 1000 },
+      { id: 't2', lane: 2, timeMs: 2000, endTimeMs: 3600 }, // 跨界長押 -> 截斷至 3000
+      { id: 't3', lane: 3, timeMs: 4200 }, // 超出上限 -> 移除
+      { id: 't4', lane: 4, timeMs: 5000 }, // 超出上限 -> 移除
+    ]);
+    const engine = new GameEngine(chart, 'bm98-normal');
+    engine.trimNotesAfter(3000);
+
+    expect(engine.notes).toHaveLength(2);
+    expect(engine.notes[1].endTimeMs).toBe(3000);
+
+    engine.handleLaneDown(1, 1000, 1000);
+    engine.handleLaneDown(2, 2000, 2000);
+    engine.update(3010, 3010, 0.016);
+
+    const res = engine.buildResult();
+    expect(res.score).toBe(1_000_000);
+    expect(res.fullCombo).toBe(true);
+    expect(res.totalNotes).toBe(3); // t1 (1) + t2 頭尾 (2)
+  });
+
   it('正確處理長押音符：按到底完成與提早放開斷連', () => {
     const chart = createMockChart([
       { id: 'ln1', lane: 1, timeMs: 1000, endTimeMs: 2000 },

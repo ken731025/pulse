@@ -208,6 +208,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               onDuration: (durMs) => {
                 if (!cancelled && durMs > 5000) {
                   setYtDurationMs(durMs);
+                  // 依據真實 YouTube 片長裁切尾端超界音符，確保音樂結束前就停止落音符
+                  const tailMargin = 4500;
+                  const maxSongMs = Math.max(4000, durMs - chartOffsetRef.current - tailMargin);
+                  engine.trimNotesAfter(maxSongMs);
                 }
               },
             }
@@ -408,7 +412,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               setClosedResult(engine.buildResult());
               return;
             }
-            if (!ytActive && rawSongMs >= activeDurationMs + 800) {
+            if (
+              (!ytActive && rawSongMs >= activeDurationMs + 400) ||
+              (ytActive && rawSongMs >= activeDurationMs - 150)
+            ) {
               finishedRef.current = true;
               sharedAudioEngine.stop();
               ytCtrlRef.current?.pause();
@@ -1423,6 +1430,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                     const nextOffset = parseInt(e.target.value, 10);
                     setChartOffsetMs(nextOffset);
                     onUpdateChartOffset?.(chart.id, nextOffset);
+                    // 調整偏移後同步保護尾端不超出實際影片結束時間
+                    if (engineRef.current) {
+                      const maxSongMs = Math.max(4000, ytDurationRef.current - nextOffset - 4500);
+                      engineRef.current.trimNotesAfter(maxSongMs);
+                    }
                   }}
                 />
                 <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>

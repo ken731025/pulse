@@ -32,9 +32,15 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     for (const c of charts) {
       expect(c.notes.length).toBeGreaterThan(100);
       const maxLane = c.keyMode === '5k+s' ? 5 : 3;
+      const maxAllowedVideoMs = c.durationMs - 4000;
       for (const n of c.notes) {
         expect(n.lane).toBeGreaterThanOrEqual(0);
         expect(n.lane).toBeLessThanOrEqual(maxLane);
+        // 所有音符加上 offset 後皆嚴格落於音樂實際結束（留 4 秒以上淡出緩衝）之前
+        expect(n.timeMs + c.offsetMs).toBeLessThanOrEqual(maxAllowedVideoMs);
+        if (n.endTimeMs !== undefined) {
+          expect(n.endTimeMs + c.offsetMs).toBeLessThanOrEqual(maxAllowedVideoMs);
+        }
       }
     }
   });

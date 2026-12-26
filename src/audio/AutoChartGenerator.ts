@@ -115,6 +115,22 @@ export function analyzePcmAndGenerateChart(
   // 估算主 BPM（使用起音包絡線自相關，範圍 80 ~ 180 BPM）
   const bpm = estimateBpmFromFlux(flux, hopMs);
 
+  // 尾端靜音偵測：由最後一幀往前找音樂實際結束點，避免片尾黑畫面／淡出還繼續落音符
+  let maxFullEnergy = 0;
+  for (let f = 0; f < frameCount; f++) {
+    if (fullEnergy[f] > maxFullEnergy) maxFullEnergy = fullEnergy[f];
+  }
+  const silenceThreshold = maxFullEnergy * 0.04;
+  let lastAudibleFrame = frameCount - 1;
+  while (lastAudibleFrame > 0 && fullEnergy[lastAudibleFrame] < silenceThreshold) {
+    lastAudibleFrame--;
+  }
+  const totalAudioMs = (channelData.length / sampleRate) * 1000;
+  const effectiveMusicEndMs = Math.min(
+    totalAudioMs - 800,
+    lastAudibleFrame * hopMs
+  );
+
   // 局部動態門檻峰值偵測 (Adaptive Peak Picking)
   const windowFrames = Math.max(6, Math.round(350 / hopMs));
   const peaks: OnsetPeak[] = [];
@@ -158,8 +174,8 @@ export function analyzePcmAndGenerateChart(
 
   for (let i = 0; i < peaks.length; i++) {
     const peak = peaks[i];
-    // 避免開頭 400ms 內馬上出音符讓玩家措手不及
-    if (peak.timeMs < 400) continue;
+    // 避免開頭 400ms 內突襲，且音樂淡出結束後不再落音符
+    if (peak.timeMs < 400 || peak.timeMs > effectiveMusicEndMs) continue;
     if (peak.timeMs - lastAcceptedMs < preset.minGapMs) continue;
 
     lastAcceptedMs = peak.timeMs;
@@ -206,11 +222,19 @@ export function analyzePcmAndGenerateChart(
         gapToNext < 2600 &&
         i % Math.max(4, Math.round(1 / preset.longNoteChance)) === 0;
 
+      const rawEnd = makeLong ? Math.round(peak.timeMs + Math.min(gapToNext * 0.65, 1100)) : undefined;
+      const clampedEnd =
+        rawEnd !== undefined && rawEnd <= effectiveMusicEndMs
+          ? rawEnd
+          : rawEnd !== undefined && effectiveMusicEndMs - peak.timeMs >= 160
+          ? Math.round(effectiveMusicEndMs)
+          : undefined;
+
       notes.push({
         id: `auto-5ks-${notes.length}`,
         lane: nextLane,
         timeMs: peak.timeMs,
-        endTimeMs: makeLong ? Math.round(peak.timeMs + Math.min(gapToNext * 0.65, 1100)) : undefined,
+        endTimeMs: clampedEnd,
       });
 
       // 強音節拍加入雙押
@@ -241,11 +265,19 @@ export function analyzePcmAndGenerateChart(
         gapToNext < 2600 &&
         i % Math.max(5, Math.round(1 / preset.longNoteChance)) === 0;
 
+      const rawEnd4k = makeLong ? Math.round(peak.timeMs + Math.min(gapToNext * 0.65, 1100)) : undefined;
+      const clampedEnd4k =
+        rawEnd4k !== undefined && rawEnd4k <= effectiveMusicEndMs
+          ? rawEnd4k
+          : rawEnd4k !== undefined && effectiveMusicEndMs - peak.timeMs >= 160
+          ? Math.round(effectiveMusicEndMs)
+          : undefined;
+
       notes.push({
         id: `auto-4k-${notes.length}`,
         lane: nextLane,
         timeMs: peak.timeMs,
-        endTimeMs: makeLong ? Math.round(peak.timeMs + Math.min(gapToNext * 0.65, 1100)) : undefined,
+        endTimeMs: clampedEnd4k,
       });
 
       if (!makeLong && peak.strength > 2.4 && i % Math.max(3, Math.round(1 / preset.chordChance)) === 0) {

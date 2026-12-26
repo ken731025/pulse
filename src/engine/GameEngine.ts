@@ -66,7 +66,7 @@ export class GameEngine {
 
   public gaugeHistory: { progress: number; value: number }[] = [];
   private lastSampledBucket = -1;
-  private readonly totalJudgeUnits: number;
+  private totalJudgeUnits: number;
 
   constructor(
     chart: PulseChart,
@@ -91,13 +91,33 @@ export class GameEngine {
         ? 50
         : 20;
 
-    // 計算總判定單位（單鍵 = 1、長押起點+終點 = 2）
+    this.totalJudgeUnits = this.recomputeTotalJudgeUnits();
+    this.gaugeHistory.push({ progress: 0, value: this.gauge });
+  }
+
+  private recomputeTotalJudgeUnits(): number {
     let units = 0;
     for (const n of this.notes) {
       units += n.endTimeMs && n.endTimeMs > n.timeMs ? 2 : 1;
     }
-    this.totalJudgeUnits = Math.max(1, units);
-    this.gaugeHistory.push({ progress: 0, value: this.gauge });
+    return Math.max(1, units);
+  }
+
+  /**
+   * 動態裁切超出實際音樂結束時間的殘餘音符，並重新校準總分基數與 Full Combo 條件
+   */
+  public trimNotesAfter(maxSongTimeMs: number): void {
+    const limit = Math.max(0, maxSongTimeMs);
+    for (let i = this.notes.length - 1; i >= 0; i--) {
+      const n = this.notes[i];
+      if (n.state !== 'pending') continue;
+      if (n.timeMs > limit) {
+        this.notes.splice(i, 1);
+      } else if (n.endTimeMs !== undefined && n.endTimeMs > limit) {
+        n.endTimeMs = limit - n.timeMs >= 120 ? Math.round(limit) : undefined;
+      }
+    }
+    this.totalJudgeUnits = this.recomputeTotalJudgeUnits();
   }
 
   public static classifyDelta(absDeltaMs: number): JudgeGrade | null {

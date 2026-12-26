@@ -9,15 +9,17 @@ export interface YouTubeTrackBlueprint {
   bpm: number;
   /** 影片開場起音預估偏移（ms），玩家亦可在遊戲中即時微調並自動記住 */
   defaultOffsetMs: number;
-  /** 預估曲長（ms），實際播放時也會隨 YouTube API duration 自動貼合 */
+  /** 實際 YouTube 影片總長（ms） */
   durationMs: number;
+  /** 片尾音樂淡出／無音符緩衝（ms），最後一顆音符必於 durationMs - tailMarginMs 前落地 */
+  tailMarginMs: number;
   coverAccent: string;
   style: 'latin-disco' | 'dutch-trance' | 'trance-pop' | 'rave';
   levels: Record<KeyMode, { difficulty: DifficultyName; level: number }>;
 }
 
 /**
- * 經典 BM98 精選收錄（cranky 傳奇名曲 4 首）
+ * 經典 BM98 精選收錄（cranky 傳奇名曲 4 首，已校正為實際影片長度）
  */
 export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
   {
@@ -28,7 +30,8 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
     genre: 'LATIN DISCO',
     bpm: 120,
     defaultOffsetMs: 3200,
-    durationMs: 112_000,
+    durationMs: 95_000,
+    tailMarginMs: 4500,
     coverAccent: '#fb923c',
     style: 'latin-disco',
     levels: {
@@ -44,7 +47,8 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
     genre: 'DUTCH TRANCE',
     bpm: 148,
     defaultOffsetMs: 3200,
-    durationMs: 124_000,
+    durationMs: 98_000,
+    tailMarginMs: 4500,
     coverAccent: '#38bdf8',
     style: 'dutch-trance',
     levels: {
@@ -60,7 +64,8 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
     genre: 'TRANCE POP',
     bpm: 170,
     defaultOffsetMs: 3200,
-    durationMs: 126_000,
+    durationMs: 85_000,
+    tailMarginMs: 4500,
     coverAccent: '#e879f9',
     style: 'trance-pop',
     levels: {
@@ -76,7 +81,8 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
     genre: 'RAVE',
     bpm: 159,
     defaultOffsetMs: 3200,
-    durationMs: 118_000,
+    durationMs: 99_000,
+    tailMarginMs: 4500,
     coverAccent: '#f43f5e',
     style: 'rave',
     levels: {
@@ -88,6 +94,7 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
 
 /**
  * 依據不同曲風（Latin Disco / Dutch Trance / TrancePop / Rave）與精準 BPM 生成富有段落起伏與 BM98 手感的譜面
+ * 所有音符（含長押尾端）皆嚴格落在 (durationMs - offsetMs - tailMarginMs) 內，確保音樂結束前自然收尾
  */
 export function buildRhythmicYouTubeNotes(
   seedKey: string,
@@ -95,10 +102,12 @@ export function buildRhythmicYouTubeNotes(
   durationMs: number,
   keyMode: KeyMode,
   style: YouTubeTrackBlueprint['style'],
-  level: number
+  level: number,
+  offsetMs = 3200,
+  tailMarginMs = 4500
 ): ChartNote[] {
   const stepMs = 60_000 / bpm / 4; // 16分音符毫秒
-  const playableEndMs = Math.max(15_000, durationMs - 3500);
+  const playableEndMs = Math.max(10_000, durationMs - Math.max(0, offsetMs) - tailMarginMs);
   const totalMeasures = Math.floor(playableEndMs / (stepMs * 16));
   const notes: ChartNote[] = [];
   let seq = 0;
@@ -256,13 +265,18 @@ export function buildRhythmicYouTubeNotes(
     }
   }
 
-  // 排序並去除同軌重疊
+  // 排序、嚴格裁切至 playableEndMs 內並去除同軌重疊
   notes.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
   const cleaned: ChartNote[] = [];
   for (const n of notes) {
+    if (n.timeMs > playableEndMs) continue;
+    let endTimeMs = n.endTimeMs;
+    if (endTimeMs !== undefined && endTimeMs > playableEndMs) {
+      endTimeMs = playableEndMs - n.timeMs >= 140 ? Math.round(playableEndMs) : undefined;
+    }
     const prev = cleaned[cleaned.length - 1];
     if (prev && prev.lane === n.lane && Math.abs(prev.timeMs - n.timeMs) < 40) continue;
-    cleaned.push(n);
+    cleaned.push({ ...n, endTimeMs });
   }
   return cleaned;
 }
@@ -273,6 +287,7 @@ export function getFeaturedYouTubeCharts(savedOffsets?: Record<string, number>):
     for (const keyMode of ['5k+s', '4k'] as KeyMode[]) {
       const id = `yt-${bp.videoId}-${keyMode}`;
       const lv = bp.levels[keyMode];
+      const offsetMs = savedOffsets?.[id] ?? bp.defaultOffsetMs;
       charts.push({
         id,
         songGroupId: `yt-${bp.videoId}`,
@@ -286,14 +301,16 @@ export function getFeaturedYouTubeCharts(savedOffsets?: Record<string, number>):
         durationMs: bp.durationMs,
         difficulty: lv.difficulty,
         level: lv.level,
-        offsetMs: savedOffsets?.[id] ?? bp.defaultOffsetMs,
+        offsetMs,
         notes: buildRhythmicYouTubeNotes(
           id,
           bp.bpm,
           bp.durationMs,
           keyMode,
           bp.style,
-          lv.level
+          lv.level,
+          offsetMs,
+          bp.tailMarginMs
         ),
         bpmEvents: [{ timeMs: 0, bpm: bp.bpm, beat: 0 }],
         bgmEvents: [],
@@ -371,7 +388,16 @@ export function createCustomYouTubeChart(params: {
     difficulty: params.difficulty,
     level,
     offsetMs: 1000,
-    notes: buildRhythmicYouTubeNotes(id, params.bpm, durationMs, params.keyMode, style, level),
+    notes: buildRhythmicYouTubeNotes(
+      id,
+      params.bpm,
+      durationMs,
+      params.keyMode,
+      style,
+      level,
+      1000,
+      3500
+    ),
     bpmEvents: [{ timeMs: 0, bpm: params.bpm, beat: 0 }],
     bgmEvents: [],
     bgaEvents: [],

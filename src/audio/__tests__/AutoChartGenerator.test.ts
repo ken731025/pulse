@@ -47,4 +47,20 @@ describe('AutoChartGenerator', () => {
       expect(n.lane).toBeLessThanOrEqual(3);
     }
   });
+
+  it('尾端靜音偵測：前 8 秒有節拍、後 6 秒完全靜音時不在靜音段產生音符', () => {
+    const sampleRate = 22050;
+    const activePcm = buildSyntheticBeatPcm(120, 8, sampleRate);
+    const fullPcm = new Float32Array(sampleRate * 14);
+    fullPcm.set(activePcm, 0);
+
+    const result = analyzePcmAndGenerateChart(fullPcm, sampleRate, '5k+s', 'NORMAL');
+    expect(result.notes.length).toBeGreaterThan(5);
+    for (const n of result.notes) {
+      expect(n.timeMs).toBeLessThanOrEqual(8200);
+      if (n.endTimeMs !== undefined) {
+        expect(n.endTimeMs).toBeLessThanOrEqual(8200);
+      }
+    }
+  });
 });
