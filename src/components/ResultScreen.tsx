@@ -42,7 +42,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
       : `0,${graphH - (result.finalGauge / 100) * graphH} ${graphW},${graphH - (result.finalGauge / 100) * graphH}`;
 
   const judgeRows = [
-    { label: 'P-GREAT', value: result.counts['P-GREAT'], color: '#fef08a' },
+    { label: 'PERFECT', value: result.counts['P-GREAT'], color: '#fef08a' },
     { label: 'GREAT', value: result.counts.GREAT, color: '#facc15' },
     { label: 'GOOD', value: result.counts.GOOD, color: '#38bdf8' },
     { label: 'BAD', value: result.counts.BAD, color: '#e879f9' },

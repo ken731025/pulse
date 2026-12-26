@@ -6,16 +6,37 @@ import type {
   JudgeCounts,
   JudgeEvent,
   JudgeGrade,
+  JudgeTimingPreset,
   PlayResult,
 } from '../types/game';
 
-export const JUDGE_WINDOWS_MS = {
+export interface JudgeWindowConfig {
+  readonly PGREAT: number;
+  readonly GREAT: number;
+  readonly GOOD: number;
+  readonly BAD: number;
+  readonly MISS: number;
+}
+
+/** 預設寬鬆舒適判定：±50ms 內即為 PERFECT */
+export const JUDGE_WINDOWS_RELAXED: JudgeWindowConfig = {
+  PGREAT: 50,
+  GREAT: 95,
+  GOOD: 140,
+  BAD: 185,
+  MISS: 200,
+};
+
+/** 經典街機嚴格判定：±22ms 內為 PERFECT */
+export const JUDGE_WINDOWS_ARCADE: JudgeWindowConfig = {
   PGREAT: 22,
   GREAT: 45,
   GOOD: 90,
   BAD: 135,
   MISS: 150,
-} as const;
+};
+
+export const JUDGE_WINDOWS_MS = JUDGE_WINDOWS_RELAXED;
 
 export type NoteRuntimeState = 'pending' | 'holding' | 'hit' | 'missed';
 
@@ -33,6 +54,8 @@ export class GameEngine {
   public readonly chart: PulseChart;
   public readonly gaugeMode: GaugeMode;
   public readonly missLimit: number;
+  public readonly judgePreset: JudgeTimingPreset;
+  public readonly windows: JudgeWindowConfig;
   public readonly notes: RuntimeNote[];
 
   public score = 0;
@@ -71,11 +94,14 @@ export class GameEngine {
   constructor(
     chart: PulseChart,
     gaugeMode: GaugeMode = 'bm98-normal',
-    survivalMissLimit = 15
+    survivalMissLimit = 15,
+    judgePreset: JudgeTimingPreset = 'relaxed'
   ) {
     this.chart = chart;
     this.gaugeMode = gaugeMode;
     this.missLimit = Math.max(1, Math.round(survivalMissLimit));
+    this.judgePreset = judgePreset;
+    this.windows = judgePreset === 'arcade' ? JUDGE_WINDOWS_ARCADE : JUDGE_WINDOWS_RELAXED;
     this.notes = chart.notes
       .map((n) => ({ ...n, state: 'pending' as NoteRuntimeState }))
       .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
@@ -120,11 +146,14 @@ export class GameEngine {
     this.totalJudgeUnits = this.recomputeTotalJudgeUnits();
   }
 
-  public static classifyDelta(absDeltaMs: number): JudgeGrade | null {
-    if (absDeltaMs <= JUDGE_WINDOWS_MS.PGREAT) return 'P-GREAT';
-    if (absDeltaMs <= JUDGE_WINDOWS_MS.GREAT) return 'GREAT';
-    if (absDeltaMs <= JUDGE_WINDOWS_MS.GOOD) return 'GOOD';
-    if (absDeltaMs <= JUDGE_WINDOWS_MS.BAD) return 'BAD';
+  public static classifyDelta(
+    absDeltaMs: number,
+    windows: JudgeWindowConfig = JUDGE_WINDOWS_MS
+  ): JudgeGrade | null {
+    if (absDeltaMs <= windows.PGREAT) return 'P-GREAT';
+    if (absDeltaMs <= windows.GREAT) return 'GREAT';
+    if (absDeltaMs <= windows.GOOD) return 'GOOD';
+    if (absDeltaMs <= windows.BAD) return 'BAD';
     return null;
   }
 
@@ -158,12 +187,12 @@ export class GameEngine {
       const diff = songTimeMs - note.timeMs; // 負=太早(FAST), 正=太晚(SLOW)
       const absDiff = Math.abs(diff);
 
-      if (absDiff <= JUDGE_WINDOWS_MS.BAD && absDiff < bestAbs) {
+      if (absDiff <= this.windows.BAD && absDiff < bestAbs) {
         bestAbs = absDiff;
         target = note;
       }
       // 因為已按時間排序，超過視窗即可提前跳出
-      if (note.timeMs - songTimeMs > JUDGE_WINDOWS_MS.BAD + 40) {
+      if (note.timeMs - songTimeMs > this.windows.BAD + 40) {
         break;
       }
     }
@@ -173,7 +202,7 @@ export class GameEngine {
     }
 
     const deltaMs = songTimeMs - target.timeMs;
-    const grade = GameEngine.classifyDelta(Math.abs(deltaMs)) ?? 'BAD';
+    const grade = GameEngine.classifyDelta(Math.abs(deltaMs), this.windows) ?? 'BAD';
 
     if (target.endTimeMs && target.endTimeMs > target.timeMs) {
       if (grade === 'BAD') {
@@ -206,13 +235,13 @@ export class GameEngine {
       const deltaMs = songTimeMs - note.endTimeMs;
       const absDelta = Math.abs(deltaMs);
 
-      if (absDelta <= JUDGE_WINDOWS_MS.GOOD) {
+      if (absDelta <= this.windows.GOOD) {
         note.state = 'hit';
         const grade: JudgeGrade =
-          absDelta <= JUDGE_WINDOWS_MS.GREAT ? 'P-GREAT' : 'GREAT';
+          absDelta <= this.windows.GREAT ? 'P-GREAT' : 'GREAT';
         this.applyJudge(grade, lane, deltaMs, visualNowMs, true);
         return this.lastJudge;
-      } else if (deltaMs < -JUDGE_WINDOWS_MS.GOOD) {
+      } else if (deltaMs < -this.windows.GOOD) {
         // 太早鬆開長押
         note.state = 'missed';
         this.applyJudge('BAD', lane, deltaMs, visualNowMs, true);
@@ -232,11 +261,11 @@ export class GameEngine {
 
     for (const note of this.notes) {
       if (note.state === 'pending') {
-        if (songTimeMs - note.timeMs > JUDGE_WINDOWS_MS.MISS) {
+        if (songTimeMs - note.timeMs > this.windows.MISS) {
           note.state = 'missed';
-          this.applyJudge('POOR', note.lane, JUDGE_WINDOWS_MS.MISS, visualNowMs, false);
+          this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, false);
           if (note.endTimeMs && note.endTimeMs > note.timeMs) {
-            this.applyJudge('POOR', note.lane, JUDGE_WINDOWS_MS.MISS, visualNowMs, true);
+            this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, true);
           }
         }
       } else if (note.state === 'holding' && note.endTimeMs) {

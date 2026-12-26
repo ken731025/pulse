@@ -7,6 +7,7 @@ import {
   DEFAULT_SETTINGS,
   formatKeyCode,
   type GaugeMode,
+  type JudgeTimingPreset,
   type PlayerSettings,
 } from '../types/game';
 
@@ -283,6 +284,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 value={settings.laneOpacity}
                 onChange={(e) => update('laneOpacity', parseFloat(e.target.value))}
               />
+            </div>
+
+            <div>
+              <div style={{ fontSize: 13, marginBottom: 6 }}>點擊判定寬鬆度 (Timing Window)</div>
+              <select
+                value={settings.judgePreset}
+                onChange={(e) => update('judgePreset', e.target.value as JudgeTimingPreset)}
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: '#0f172a',
+                  border: '1px solid rgba(148,163,184,0.3)',
+                  color: '#f8fafc',
+                }}
+              >
+                <option value="relaxed">寬鬆舒適（±50ms PERFECT，預設推薦）</option>
+                <option value="arcade">經典街機嚴格（±22ms PERFECT）</option>
+              </select>
             </div>
 
             <div>

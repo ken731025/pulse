@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { PulseChart } from '../../types/chart';
-import { GameEngine, JUDGE_WINDOWS_MS } from '../GameEngine';
+import {
+  GameEngine,
+  JUDGE_WINDOWS_ARCADE,
+  JUDGE_WINDOWS_MS,
+} from '../GameEngine';
 
 function createMockChart(notes: PulseChart['notes']): PulseChart {
   return {
@@ -22,14 +26,19 @@ function createMockChart(notes: PulseChart['notes']): PulseChart {
 }
 
 describe('GameEngine', () => {
-  it('精準分類各判定視窗邊界 (P-GREAT / GREAT / GOOD / BAD)', () => {
+  it('精準分類各判定視窗邊界 (預設寬鬆 ±50ms PERFECT 與街機 ±22ms 模式)', () => {
+    expect(JUDGE_WINDOWS_MS.PGREAT).toBe(50);
     expect(GameEngine.classifyDelta(0)).toBe('P-GREAT');
-    expect(GameEngine.classifyDelta(JUDGE_WINDOWS_MS.PGREAT)).toBe('P-GREAT');
-    expect(GameEngine.classifyDelta(JUDGE_WINDOWS_MS.PGREAT + 1)).toBe('GREAT');
-    expect(GameEngine.classifyDelta(JUDGE_WINDOWS_MS.GREAT)).toBe('GREAT');
-    expect(GameEngine.classifyDelta(JUDGE_WINDOWS_MS.GOOD)).toBe('GOOD');
-    expect(GameEngine.classifyDelta(JUDGE_WINDOWS_MS.BAD)).toBe('BAD');
-    expect(GameEngine.classifyDelta(JUDGE_WINDOWS_MS.BAD + 1)).toBeNull();
+    expect(GameEngine.classifyDelta(50)).toBe('P-GREAT');
+    expect(GameEngine.classifyDelta(51)).toBe('GREAT');
+    expect(GameEngine.classifyDelta(95)).toBe('GREAT');
+    expect(GameEngine.classifyDelta(140)).toBe('GOOD');
+    expect(GameEngine.classifyDelta(185)).toBe('BAD');
+    expect(GameEngine.classifyDelta(186)).toBeNull();
+
+    // 街機嚴格模式仍維持 ±22ms 邊界
+    expect(GameEngine.classifyDelta(22, JUDGE_WINDOWS_ARCADE)).toBe('P-GREAT');
+    expect(GameEngine.classifyDelta(23, JUDGE_WINDOWS_ARCADE)).toBe('GREAT');
   });
 
   it('正確累積分數、Combo、FAST/SLOW 與 1,000,000 滿分計算', () => {
@@ -40,16 +49,16 @@ describe('GameEngine', () => {
     ]);
     const engine = new GameEngine(chart, 'bm98-normal');
 
-    const r1 = engine.handleLaneDown(1, 1005, 1005); // +5ms -> P-GREAT
+    const r1 = engine.handleLaneDown(1, 1045, 1045); // +45ms -> PERFECT (50ms 內)
     expect(r1.judged?.grade).toBe('P-GREAT');
     expect(engine.combo).toBe(1);
 
-    const r2 = engine.handleLaneDown(2, 1970, 1970); // -30ms -> GREAT (FAST)
+    const r2 = engine.handleLaneDown(2, 1930, 1930); // -70ms -> GREAT (FAST)
     expect(r2.judged?.grade).toBe('GREAT');
     expect(engine.fastCount).toBe(1);
     expect(engine.combo).toBe(2);
 
-    const r3 = engine.handleLaneDown(0, 3110, 3110); // +110ms -> BAD (SLOW, 斷連)
+    const r3 = engine.handleLaneDown(0, 3165, 3165); // +165ms -> BAD (SLOW, 斷連)
     expect(r3.judged?.grade).toBe('BAD');
     expect(engine.slowCount).toBe(1);
     expect(engine.combo).toBe(0);
@@ -86,23 +95,23 @@ describe('GameEngine', () => {
     const notes = Array.from({ length: 7 }, (_, i) => ({
       id: `s-${i}`,
       lane: 1,
-      timeMs: 500 + i * 300,
+      timeMs: 500 + i * 500,
     }));
     const engine = new GameEngine(createMockChart(notes), 'survival', 5);
     expect(engine.remainingMisses).toBe(5);
     expect(engine.isDanger).toBe(false);
 
-    // 第 1 顆按出 GOOD (+70ms) => 不扣命
-    engine.handleLaneDown(1, 570, 570);
+    // 第 1 顆 (500ms) 按出 GOOD (+115ms) => 不扣命
+    engine.handleLaneDown(1, 615, 615);
     expect(engine.remainingMisses).toBe(5);
 
-    // 第 2 顆按出 BAD (+115ms) => 扣 1 命 (剩 4 命)
-    engine.handleLaneDown(1, 915, 915);
+    // 第 2 顆 (1000ms) 按出 BAD (+165ms) => 扣 1 命 (剩 4 命)
+    engine.handleLaneDown(1, 1165, 1165);
     expect(engine.remainingMisses).toBe(4);
     expect(engine.failedOut).toBe(false);
 
-    // 接著故意漏按後面 4 顆 => 累積 5 次失誤瞬間關門
-    engine.update(2500, 2500, 0.016);
+    // 接著故意漏按後面 5 顆 => 累積達 5 次失誤瞬間關門
+    engine.update(4500, 4500, 0.016);
     expect(engine.remainingMisses).toBe(0);
     expect(engine.isDanger).toBe(true);
     expect(engine.failedOut).toBe(true);

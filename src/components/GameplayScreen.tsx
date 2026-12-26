@@ -165,7 +165,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     const engine = new GameEngine(
       chart,
       settingsRef.current.gaugeMode,
-      settingsRef.current.survivalMissLimit
+      settingsRef.current.survivalMissLimit,
+      settingsRef.current.judgePreset
     );
     engineRef.current = engine;
     finishedRef.current = false;

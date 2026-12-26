@@ -3,6 +3,7 @@ import type { KeyMode, LayoutMode } from './chart';
 export type JudgeGrade = 'P-GREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
 export type ClearRank = 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'F';
 export type GaugeMode = 'practice-nofail' | 'bm98-normal' | 'survival' | 'ex-hard';
+export type JudgeTimingPreset = 'relaxed' | 'arcade';
 export type FailReason = 'MISS_LIMIT' | 'GAUGE_ZERO';
 
 export interface KeyBindings {
@@ -26,6 +27,7 @@ export interface PlayerSettings {
   videoBrightness: number;  // 0.25 ~ 1.0
   laneOpacity: number;      // 0.35 ~ 0.95
   gaugeMode: GaugeMode;
+  judgePreset: JudgeTimingPreset; // 'relaxed' (±50ms PERFECT) | 'arcade' (±22ms)
   survivalMissLimit: number; // SURVIVAL 模式容許失誤次數 (5 / 10 / 15 / 20)
   showFastSlow: boolean;
   keyBindings: KeyBindings;
@@ -62,6 +64,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   videoBrightness: 0.85,
   laneOpacity: 0.78,
   gaugeMode: 'bm98-normal',
+  judgePreset: 'relaxed',
   survivalMissLimit: 15,
   showFastSlow: true,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,

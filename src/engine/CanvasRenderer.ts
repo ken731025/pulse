@@ -695,15 +695,16 @@ export class CanvasRenderer {
     ctx.scale(popScale, popScale);
     ctx.textAlign = 'center';
 
-    // P-GREAT 彩虹閃耀感（用粗描邊取代昂貴的文字 shadowBlur）
+    // PERFECT (原 P-GREAT) 彩虹閃耀感（用粗描邊取代昂貴的文字 shadowBlur）
     const flash = judge.grade === 'P-GREAT' && Math.floor(visualNowMs / 45) % 2 === 0;
+    const displayGrade = judge.grade === 'P-GREAT' ? 'PERFECT' : judge.grade;
     ctx.lineJoin = 'round';
     ctx.lineWidth = 5;
     ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
     ctx.font = '900 30px Orbitron, sans-serif';
-    ctx.strokeText(judge.grade, 0, 0);
+    ctx.strokeText(displayGrade, 0, 0);
     ctx.fillStyle = flash ? '#ffffff' : colors.main;
-    ctx.fillText(judge.grade, 0, 0);
+    ctx.fillText(displayGrade, 0, 0);
 
     // Combo 數字
     if (engine.combo >= 2) {
