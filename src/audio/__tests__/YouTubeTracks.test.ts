@@ -18,16 +18,24 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     ]);
   });
 
-  it('正確收錄 4 首 cranky BM98 精選曲目 (含 5K+S 與 4K 共 8 張譜面)', () => {
+  it('正確收錄 Flower Dance (3張手編譜) 與 4 首 cranky BM98 曲目 (共 11 張譜面)', () => {
     expect(FEATURED_YOUTUBE_TRACKS).toHaveLength(4);
     const charts = getFeaturedYouTubeCharts();
-    expect(charts).toHaveLength(8);
+    expect(charts).toHaveLength(11);
 
     const ids = new Set(charts.map((c) => c.youtubeVideoId));
+    expect(ids.has('3ZIFNKYQj7g')).toBe(true);
     expect(ids.has('p1bRqiIX1uE')).toBe(true);
     expect(ids.has('CnrBaPQIoLA')).toBe(true);
     expect(ids.has('UUfakd1HyK0')).toBe(true);
     expect(ids.has('0EljVSI2Y94')).toBe(true);
+
+    // 驗證 Flower Dance 開場對話段留白與三難度遞增密度
+    const fdCharts = charts.filter((c) => c.youtubeVideoId === '3ZIFNKYQj7g');
+    expect(fdCharts).toHaveLength(3);
+    expect(fdCharts[0].notes[0].timeMs).toBeGreaterThanOrEqual(16_000);
+    expect(fdCharts[0].notes.length).toBeLessThan(fdCharts[1].notes.length);
+    expect(fdCharts[1].notes.length).toBeLessThan(fdCharts[2].notes.length);
 
     for (const c of charts) {
       expect(c.notes.length).toBeGreaterThan(100);
