@@ -87,8 +87,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const finishedRef = useRef(false);
 
   const [videoRect, setVideoRect] = useState({ x: 320, y: 58, w: 640, h: 480 });
+  const [touchGroups, setTouchGroups] = useState<{ x: number; w: number; top: number; height: number }[]>([]);
   const [compactHud, setCompactHud] = useState(false);
   const [portraitMobile, setPortraitMobile] = useState(false);
+  const [adActive, setAdActive] = useState(false);
   const layoutMetricsRef = useRef<LayoutMetrics | null>(null);
   const canvasSizeRef = useRef<{ w: number; h: number }>({ w: window.innerWidth, h: window.innerHeight });
   const activeTouchesRef = useRef<Map<number, number>>(new Map());
@@ -332,12 +334,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               );
               layoutMetricsRef.current = metrics;
 
-              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}`;
+              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}`;
               if (sig !== lastRectSig) {
                 lastRectSig = sig;
                 setVideoRect(metrics.videoRect);
                 setCompactHud(metrics.isCompactHeight);
                 setPortraitMobile(metrics.isPortraitMobile);
+                setTouchGroups(
+                  metrics.groups.map((g) => ({
+                    x: Math.max(0, g.x - 16),
+                    w: g.w + 32,
+                    top: Math.max(0, metrics.trackTop - 10),
+                    height: metrics.judgeY - metrics.trackTop + metrics.keyDeckHeight + 36,
+                  }))
+                );
               }
             }
           }
@@ -372,6 +382,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           // 節流更新 React HUD（每 110ms 一次，大幅降低 DOM re-render 負擔）
           if (now - lastHudUpdate > 110) {
             lastHudUpdate = now;
+            if (ytActive && ytCtrlRef.current) {
+              setAdActive(ytCtrlRef.current.isAdPlaying());
+            }
             setHud({
               score: engine.score,
               exScore: engine.exScore,
@@ -532,10 +545,32 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     };
   }, [chart]);
 
-  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊與長押追蹤
+  // 當玩家點擊 YouTube 影片上的「略過廣告」後，自動將鍵盤焦點優雅拉回遊戲視窗
   useEffect(() => {
+    if (!isYouTube) return;
+    let refocusTimer = 0;
+    const onWindowBlur = () => {
+      window.clearTimeout(refocusTimer);
+      refocusTimer = window.setTimeout(() => {
+        if (document.activeElement?.tagName === 'IFRAME') {
+          (document.activeElement as HTMLElement).blur();
+          window.focus();
+        }
+      }, 320);
+    };
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.clearTimeout(refocusTimer);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [isYouTube]);
+
+  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊與長押追蹤（僅監聽軌道熱區，不阻擋中間 YouTube 影片點擊略過廣告！）
+  const touchOverlayRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const overlay = touchOverlayRef.current;
     const canvas = trackCanvasRef.current;
-    if (!canvas) return;
+    if (!overlay || !canvas) return;
 
     const hitTestLane = (clientX: number, clientY: number): number => {
       const metrics = layoutMetricsRef.current;
@@ -544,19 +579,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       const x = clientX - rect.left;
       const y = clientY - rect.top;
 
-      // 整條軌道加上底部按鍵區與底部寬容帶皆可觸控
       if (y < metrics.trackTop - 12 || y > metrics.judgeY + metrics.keyDeckHeight + 36) {
         return -1;
       }
 
-      // 優先精準命中軌道內
       for (const lg of metrics.lanes) {
         if (x >= lg.x && x <= lg.x + lg.width) {
           return lg.lane;
         }
       }
 
-      // 螢幕左右邊緣 20px 寬容區（方便 iPhone 大拇指盲按邊角）
       let closestLane = -1;
       let closestDist = 22;
       for (const lg of metrics.lanes) {
@@ -630,7 +662,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
     };
 
-    // 支援滑鼠直接點擊軌道按鍵（方便桌機與觸控筆）
     const onMouseDown = (e: MouseEvent) => {
       if (pausedRef.current || finishedRef.current) return;
       const lane = hitTestLane(e.clientX, e.clientY);
@@ -648,20 +679,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
     };
 
-    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
-    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
-    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
-    canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
-    canvas.addEventListener('mousedown', onMouseDown);
+    overlay.addEventListener('touchstart', onTouchStart, { passive: false });
+    overlay.addEventListener('touchmove', onTouchMove, { passive: false });
+    overlay.addEventListener('touchend', onTouchEnd, { passive: false });
+    overlay.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    overlay.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
 
     return () => {
       activeTouchesRef.current.clear();
-      canvas.removeEventListener('touchstart', onTouchStart);
-      canvas.removeEventListener('touchmove', onTouchMove);
-      canvas.removeEventListener('touchend', onTouchEnd);
-      canvas.removeEventListener('touchcancel', onTouchEnd);
-      canvas.removeEventListener('mousedown', onMouseDown);
+      overlay.removeEventListener('touchstart', onTouchStart);
+      overlay.removeEventListener('touchmove', onTouchMove);
+      overlay.removeEventListener('touchend', onTouchEnd);
+      overlay.removeEventListener('touchcancel', onTouchEnd);
+      overlay.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
     };
   }, [chart]);
@@ -721,13 +752,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       >
         {chart.youtubeVideoId ? (
           <div style={{ position: 'relative', width: '100%', height: '100%', background: '#000' }}>
-            {/* 移除直接套在 iframe 上的 CSS filter:brightness()，保留 Chrome 硬體影片直通合成 */}
+            {/* 開放 YouTube 影片區接收點擊，遇到廣告時可直接點右下角「略過」按鈕！ */}
             <div
               ref={ytContainerRef}
               style={{
                 width: '100%',
                 height: '100%',
-                pointerEvents: 'none',
               }}
             />
             {settings.videoBrightness < 0.99 && (
@@ -739,6 +769,24 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   pointerEvents: 'none',
                 }}
               />
+            )}
+            {adActive && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 12,
+                  left: 14,
+                  padding: '5px 11px',
+                  borderRadius: 8,
+                  background: 'rgba(234, 179, 8, 0.9)',
+                  color: '#0f172a',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  pointerEvents: 'none',
+                }}
+              >
+                YouTube 廣告中（可直接點右下角「略過」，音符已自動等待）
+              </div>
             )}
             {ytStatus === 'buffering' && !loadingMsg && (
               <div
@@ -808,7 +856,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </div>
       </div>
 
-      {/* 中層：全畫面高幀率軌道、特效與多點觸控打擊 Canvas（獨立 GPU 合成層） */}
+      {/* 中層：全畫面高幀率軌道與特效 Canvas（pointerEvents: none 讓中間 YouTube 影片可點略過廣告） */}
       <canvas
         ref={trackCanvasRef}
         style={{
@@ -816,12 +864,38 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           inset: 0,
           width: '100%',
           height: '100%',
-          touchAction: 'none',
+          pointerEvents: 'none',
           willChange: 'transform',
           transform: 'translateZ(0)',
           zIndex: 5,
         }}
       />
+
+      {/* 專屬軌道多點觸控熱區層：只覆蓋軌道區域，完全不擋中間 YouTube 影片的「略過廣告」按鈕！ */}
+      <div
+        ref={touchOverlayRef}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          pointerEvents: 'none',
+          zIndex: 6,
+        }}
+      >
+        {touchGroups.map((g, idx) => (
+          <div
+            key={idx}
+            style={{
+              position: 'absolute',
+              left: g.x,
+              top: g.top,
+              width: g.w,
+              height: g.height,
+              pointerEvents: 'auto',
+              touchAction: 'none',
+            }}
+          />
+        ))}
+      </div>
 
       {/* 若 iOS / 瀏覽器阻擋 YouTube 自動播放，置於 Canvas 上層顯示一鍵啟動按鈕 */}
       {isYouTube && ytNeedsClick && !paused && (

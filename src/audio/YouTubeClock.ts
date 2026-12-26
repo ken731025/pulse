@@ -15,6 +15,7 @@ interface YTPlayerInstance {
   getCurrentTime(): number;
   getDuration(): number;
   getPlayerState(): number;
+  getVideoData?: () => { video_id?: string; title?: string };
   setVolume(volume: number): void;
   mute(): void;
   unMute(): void;
@@ -101,6 +102,7 @@ export interface YouTubeControllerCallbacks {
  */
 export class YouTubePlayerController {
   private player: YTPlayerInstance | null = null;
+  private expectedVideoId = '';
   private status: YouTubePlayerStatus = 'loading';
   private callbacks: YouTubeControllerCallbacks = {};
 
@@ -119,6 +121,7 @@ export class YouTubePlayerController {
     callbacks: YouTubeControllerCallbacks = {}
   ): Promise<void> {
     this.callbacks = callbacks;
+    this.expectedVideoId = videoId;
     this.destroyed = false;
     this.setStatus('loading');
 
@@ -201,12 +204,25 @@ export class YouTubePlayerController {
     return this.status;
   }
 
+  public isAdPlaying(): boolean {
+    if (!this.player?.getVideoData) return false;
+    try {
+      const data = this.player.getVideoData();
+      if (data?.video_id && this.expectedVideoId && data.video_id !== this.expectedVideoId) {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  }
+
   public isPlaying(): boolean {
-    return this.running && this.status === 'playing';
+    return this.running && this.status === 'playing' && !this.isAdPlaying();
   }
 
   public getCurrentTimeMs(): number {
-    if (!this.player || !this.running) {
+    if (!this.player || !this.running || this.isAdPlaying()) {
       return this.anchorSongMs;
     }
 
