@@ -18,13 +18,13 @@ export interface JudgeWindowConfig {
   readonly MISS: number;
 }
 
-/** 預設寬鬆舒適判定：±50ms 內即為 PERFECT */
+/** 預設黃金平衡判定：±35ms 內即為 PERFECT */
 export const JUDGE_WINDOWS_RELAXED: JudgeWindowConfig = {
-  PGREAT: 50,
-  GREAT: 95,
-  GOOD: 140,
-  BAD: 185,
-  MISS: 200,
+  PGREAT: 35,
+  GREAT: 75,
+  GOOD: 120,
+  BAD: 165,
+  MISS: 180,
 };
 
 /** 經典街機嚴格判定：±22ms 內為 PERFECT */

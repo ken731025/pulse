@@ -300,7 +300,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   color: '#f8fafc',
                 }}
               >
-                <option value="relaxed">寬鬆舒適（±50ms PERFECT，預設推薦）</option>
+                <option value="relaxed">黃金平衡（±35ms PERFECT，預設推薦）</option>
                 <option value="arcade">經典街機嚴格（±22ms PERFECT）</option>
               </select>
             </div>
@@ -344,7 +344,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: 16, fontSize: 13 }}>
+            <div style={{ display: 'flex', gap: 16, fontSize: 13, flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={settings.hideVideo}
+                  onChange={(e) => update('hideVideo', e.target.checked)}
+                />
+                隱藏背景影片（專注打歌）
+              </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                 <input
                   type="checkbox"

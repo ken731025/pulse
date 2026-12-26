@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BarChart3,
   Columns2,
+  Eye,
+  EyeOff,
   PanelLeft,
   Pause,
   Play,
@@ -341,7 +343,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               );
               layoutMetricsRef.current = metrics;
 
-              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}`;
+              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}`;
               if (sig !== lastRectSig) {
                 lastRectSig = sig;
                 setVideoRect(metrics.videoRect);
@@ -359,9 +361,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             }
           }
 
-          // 繪製 Procedural BGA 或 BMS 圖片 BGA（僅非影片與非 YouTube 時）
+          // 繪製 Procedural BGA 或 BMS 圖片 BGA（隱藏影片時跳過繪製以節省 GPU 與電量）
           const bgaCanvas = bgaCanvasRef.current;
-          if (bgaCanvas && !chart.videoUrl && !chart.youtubeVideoId) {
+          if (bgaCanvas && !curSettings.hideVideo && !chart.videoUrl && !chart.youtubeVideoId) {
             const bw = Math.max(1, Math.round(layoutMetricsRef.current?.videoRect.w ?? 640));
             const bh = Math.max(1, Math.round(layoutMetricsRef.current?.videoRect.h ?? 360));
             if (bgaCanvas.width !== bw || bgaCanvas.height !== bh) {
@@ -747,20 +749,34 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         overflow: 'hidden',
       }}
     >
-      {/* 底層：影片 / BGA 播放區（精準對齊 CanvasRenderer 計算出的 videoRect） */}
+      {/* 底層：影片 / BGA 播放區（隱藏影片時保留在背景以維持不斷音播放，不卸載 iframe/video！） */}
       <div
-        style={{
-          position: 'absolute',
-          left: videoRect.x,
-          top: videoRect.y,
-          width: videoRect.w,
-          height: videoRect.h,
-          borderRadius: 14,
-          overflow: 'hidden',
-          border: '1px solid rgba(56, 189, 248, 0.28)',
-          boxShadow: '0 0 40px rgba(14, 165, 233, 0.16), inset 0 0 30px rgba(0,0,0,0.6)',
-          background: '#050814',
-        }}
+        style={
+          settings.hideVideo
+            ? {
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: 240,
+                height: 135,
+                opacity: 0,
+                pointerEvents: 'none',
+                overflow: 'hidden',
+                zIndex: 0,
+              }
+            : {
+                position: 'absolute',
+                left: videoRect.x,
+                top: videoRect.y,
+                width: videoRect.w,
+                height: videoRect.h,
+                borderRadius: 14,
+                overflow: 'hidden',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                boxShadow: '0 0 40px rgba(14, 165, 233, 0.16), inset 0 0 30px rgba(0,0,0,0.6)',
+                background: '#050814',
+              }
+        }
       >
         {chart.youtubeVideoId ? (
           <div style={{ position: 'relative', width: '100%', height: '100%', background: '#000' }}>
@@ -949,6 +965,36 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </div>
       )}
 
+      {/* 若隱藏影片時遇到 YouTube 廣告，提供一鍵暫時顯示影片按鈕以便按略過 */}
+      {isYouTube && settings.hideVideo && adActive && !paused && (
+        <div
+          style={{
+            position: 'absolute',
+            top: compactHud ? 46 : 62,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 24,
+          }}
+        >
+          <button
+            className="neon-btn"
+            style={{
+              padding: '6px 14px',
+              fontSize: 12,
+              background: 'rgba(234, 179, 8, 0.92)',
+              color: '#0f172a',
+              borderColor: '#fde047',
+            }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onUpdateSettings({ ...settings, hideVideo: false });
+            }}
+          >
+            <Eye size={14} /> 偵測到廣告：點此顯示影片以略過
+          </button>
+        </div>
+      )}
+
       {/* 開場留白／太空對話倒數提示（例如 Flower Dance 前 26 秒） */}
       {introCountdownSec !== null && !paused && !closedResult && !loadingMsg && (
         <div
@@ -1070,9 +1116,32 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </div>
         </div>
 
-        {/* 即時雙佈局快速切換按鈕（直向手機自動上影片下軌道故隱藏） */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: compactHud ? 10 : 16, flexShrink: 0 }}>
-          {!portraitMobile && (
+        {/* 即時「隱藏影片」與雙佈局快速切換按鈕 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: compactHud ? 8 : 12, flexShrink: 0 }}>
+          <button
+            className={`neon-btn ${settings.hideVideo ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+            style={{
+              padding: compactHud || portraitMobile ? '4px 8px' : '5px 10px',
+              fontSize: compactHud || portraitMobile ? 11 : 12,
+              gap: 5,
+            }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onUpdateSettings({ ...settings, hideVideo: !settings.hideVideo });
+            }}
+            title={settings.hideVideo ? '恢復顯示影片畫面' : '隱藏影片進入專注打歌模式（音樂不斷）'}
+          >
+            {settings.hideVideo ? <Eye size={13} /> : <EyeOff size={13} />}
+            {portraitMobile
+              ? settings.hideVideo
+                ? '顯示影'
+                : '藏影'
+              : settings.hideVideo
+              ? '顯示影片'
+              : '隱藏影片'}
+          </button>
+
+          {!portraitMobile && !settings.hideVideo && (
             <div className="pill-toggle">
               <button
                 style={compactHud ? { padding: '4px 8px', fontSize: 11 } : undefined}
@@ -1473,6 +1542,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           >
             <div className="font-display" style={{ fontSize: 22, textAlign: 'center', color: '#22d3ee' }}>
               PAUSED
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 10, background: 'rgba(15,23,42,0.7)', border: '1px solid rgba(148,163,184,0.2)' }}>
+              <span style={{ fontSize: 12, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 6 }}>
+                {settings.hideVideo ? <EyeOff size={14} color="#fb7185" /> : <Eye size={14} color="#38bdf8" />}
+                隱藏影片（專注打歌模式，不斷音）
+              </span>
+              <button
+                className={`neon-btn ${settings.hideVideo ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                style={{ padding: '4px 12px', fontSize: 11 }}
+                onClick={() => onUpdateSettings({ ...settings, hideVideo: !settings.hideVideo })}
+              >
+                {settings.hideVideo ? '已隱藏' : '顯示中'}
+              </button>
             </div>
 
             <div>

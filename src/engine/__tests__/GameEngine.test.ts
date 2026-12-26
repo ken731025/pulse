@@ -26,15 +26,15 @@ function createMockChart(notes: PulseChart['notes']): PulseChart {
 }
 
 describe('GameEngine', () => {
-  it('精準分類各判定視窗邊界 (預設寬鬆 ±50ms PERFECT 與街機 ±22ms 模式)', () => {
-    expect(JUDGE_WINDOWS_MS.PGREAT).toBe(50);
+  it('精準分類各判定視窗邊界 (預設黃金平衡 ±35ms PERFECT 與街機 ±22ms 模式)', () => {
+    expect(JUDGE_WINDOWS_MS.PGREAT).toBe(35);
     expect(GameEngine.classifyDelta(0)).toBe('P-GREAT');
-    expect(GameEngine.classifyDelta(50)).toBe('P-GREAT');
-    expect(GameEngine.classifyDelta(51)).toBe('GREAT');
-    expect(GameEngine.classifyDelta(95)).toBe('GREAT');
-    expect(GameEngine.classifyDelta(140)).toBe('GOOD');
-    expect(GameEngine.classifyDelta(185)).toBe('BAD');
-    expect(GameEngine.classifyDelta(186)).toBeNull();
+    expect(GameEngine.classifyDelta(35)).toBe('P-GREAT');
+    expect(GameEngine.classifyDelta(36)).toBe('GREAT');
+    expect(GameEngine.classifyDelta(75)).toBe('GREAT');
+    expect(GameEngine.classifyDelta(120)).toBe('GOOD');
+    expect(GameEngine.classifyDelta(165)).toBe('BAD');
+    expect(GameEngine.classifyDelta(166)).toBeNull();
 
     // 街機嚴格模式仍維持 ±22ms 邊界
     expect(GameEngine.classifyDelta(22, JUDGE_WINDOWS_ARCADE)).toBe('P-GREAT');
@@ -49,16 +49,16 @@ describe('GameEngine', () => {
     ]);
     const engine = new GameEngine(chart, 'bm98-normal');
 
-    const r1 = engine.handleLaneDown(1, 1045, 1045); // +45ms -> PERFECT (50ms 內)
+    const r1 = engine.handleLaneDown(1, 1032, 1032); // +32ms -> PERFECT (35ms 內)
     expect(r1.judged?.grade).toBe('P-GREAT');
     expect(engine.combo).toBe(1);
 
-    const r2 = engine.handleLaneDown(2, 1930, 1930); // -70ms -> GREAT (FAST)
+    const r2 = engine.handleLaneDown(2, 1945, 1945); // -55ms -> GREAT (FAST)
     expect(r2.judged?.grade).toBe('GREAT');
     expect(engine.fastCount).toBe(1);
     expect(engine.combo).toBe(2);
 
-    const r3 = engine.handleLaneDown(0, 3165, 3165); // +165ms -> BAD (SLOW, 斷連)
+    const r3 = engine.handleLaneDown(0, 3145, 3145); // +145ms -> BAD (SLOW, 斷連)
     expect(r3.judged?.grade).toBe('BAD');
     expect(engine.slowCount).toBe(1);
     expect(engine.combo).toBe(0);
@@ -101,12 +101,12 @@ describe('GameEngine', () => {
     expect(engine.remainingMisses).toBe(5);
     expect(engine.isDanger).toBe(false);
 
-    // 第 1 顆 (500ms) 按出 GOOD (+115ms) => 不扣命
-    engine.handleLaneDown(1, 615, 615);
+    // 第 1 顆 (500ms) 按出 GOOD (+95ms) => 不扣命
+    engine.handleLaneDown(1, 595, 595);
     expect(engine.remainingMisses).toBe(5);
 
-    // 第 2 顆 (1000ms) 按出 BAD (+165ms) => 扣 1 命 (剩 4 命)
-    engine.handleLaneDown(1, 1165, 1165);
+    // 第 2 顆 (1000ms) 按出 BAD (+145ms) => 扣 1 命 (剩 4 命)
+    engine.handleLaneDown(1, 1145, 1145);
     expect(engine.remainingMisses).toBe(4);
     expect(engine.failedOut).toBe(false);
 

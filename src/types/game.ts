@@ -25,6 +25,7 @@ export interface PlayerSettings {
   hitsoundVolume: number;   // 0 ~ 1
   enableHitsound: boolean;  // 非 BMS 模式下啟用打擊音效
   videoBrightness: number;  // 0.25 ~ 1.0
+  hideVideo: boolean;       // 隱藏影片專注模式（不斷音，直向全高／橫向置中軌道）
   laneOpacity: number;      // 0.35 ~ 0.95
   gaugeMode: GaugeMode;
   judgePreset: JudgeTimingPreset; // 'relaxed' (±50ms PERFECT) | 'arcade' (±22ms)
@@ -62,6 +63,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   hitsoundVolume: 0.55,
   enableHitsound: true,
   videoBrightness: 0.85,
+  hideVideo: false,
   laneOpacity: 0.78,
   gaugeMode: 'bm98-normal',
   judgePreset: 'relaxed',

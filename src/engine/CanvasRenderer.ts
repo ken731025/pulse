@@ -79,7 +79,8 @@ export class CanvasRenderer {
     width: number,
     height: number,
     layoutMode: LayoutMode,
-    keyMode: KeyMode
+    keyMode: KeyMode,
+    hideVideo = false
   ): LayoutMetrics {
     const isPortraitMobile = width < 680 && height > width;
     const isCompactHeight = height < 520;
@@ -91,13 +92,15 @@ export class CanvasRenderer {
     const lanes: LaneGeometry[] = [];
     const groups: { x: number; w: number; side: 'left' | 'right' }[] = [];
 
-    // iPhone / 手機直向專屬模式：上方 16:9 大影片 + 下方全寬觸控軌道
+    // iPhone / 手機直向專屬模式：顯示影片時上影下軌；隱藏影片時軌道向上延展佔滿全高！
     if (isPortraitMobile) {
       const padX = 10;
       const availW = Math.max(240, width - padX * 2);
-      const videoH = Math.min(Math.round(availW * (9 / 16)), Math.round(height * 0.31));
+      const videoH = hideVideo
+        ? 0
+        : Math.min(Math.round(availW * (9 / 16)), Math.round(height * 0.31));
       const videoRect = { x: padX, y: topMargin, w: availW, h: videoH };
-      const trackTop = topMargin + videoH + 10;
+      const trackTop = hideVideo ? topMargin : topMargin + videoH + 10;
       const judgeY = height - bottomHud - keyDeckHeight;
 
       if (keyMode === '5k+s') {
@@ -159,6 +162,64 @@ export class CanvasRenderer {
 
     const judgeY = height - bottomHud - keyDeckHeight;
     const trackTop = topMargin;
+
+    // 橫向／桌機隱藏影片專注模式：將全部軌道優雅置中於畫面正中央，視覺零干擾！
+    if (hideVideo) {
+      if (keyMode === '5k+s') {
+        const scratchW = Math.max(66, Math.min(96, Math.round(width * 0.085)));
+        const keyW = Math.max(54, Math.min(76, Math.round(width * 0.065)));
+        const totalW = scratchW + keyW * 5;
+        let cursor = Math.round((width - totalW) / 2);
+        const startX = cursor;
+        const specs = [
+          { lane: 0, w: scratchW, isScratch: true, isBlue: false },
+          { lane: 1, w: keyW, isScratch: false, isBlue: false },
+          { lane: 2, w: keyW, isScratch: false, isBlue: true },
+          { lane: 3, w: keyW, isScratch: false, isBlue: false },
+          { lane: 4, w: keyW, isScratch: false, isBlue: true },
+          { lane: 5, w: keyW, isScratch: false, isBlue: false },
+        ];
+        for (const s of specs) {
+          lanes.push({
+            lane: s.lane,
+            x: cursor,
+            width: s.w,
+            isScratch: s.isScratch,
+            isBlueKey: s.isBlue,
+            side: 'left',
+          });
+          cursor += s.w;
+        }
+        groups.push({ x: startX, w: totalW, side: 'left' });
+      } else {
+        const keyW = Math.max(68, Math.min(96, Math.round(width * 0.085)));
+        const totalW = keyW * 4;
+        let cursor = Math.round((width - totalW) / 2);
+        const startX = cursor;
+        for (let i = 0; i < 4; i++) {
+          lanes.push({
+            lane: i,
+            x: cursor,
+            width: keyW,
+            isScratch: false,
+            isBlueKey: i === 1 || i === 2,
+            side: 'left',
+          });
+          cursor += keyW;
+        }
+        groups.push({ x: startX, w: totalW, side: 'left' });
+      }
+      return {
+        lanes,
+        judgeY,
+        trackTop,
+        keyDeckHeight,
+        isPortraitMobile: false,
+        isCompactHeight,
+        videoRect: { x: 0, y: topMargin, w: 0, h: 0 },
+        groups,
+      };
+    }
 
     if (layoutMode === 'classic-left') {
       const sidePad = Math.max(12, Math.round(width * 0.02));
@@ -340,7 +401,8 @@ export class CanvasRenderer {
       width,
       height,
       settings.layoutMode,
-      engine.chart.keyMode
+      engine.chart.keyMode,
+      settings.hideVideo
     );
     const laneMap = new Map<number, LaneGeometry>();
     for (const lg of layout.lanes) laneMap.set(lg.lane, lg);
@@ -676,14 +738,14 @@ export class CanvasRenderer {
     const alpha = elapsed > 340 ? Math.max(0, 1 - (elapsed - 340) / 180) : 1;
     const popScale = elapsed < 80 ? 0.85 + (elapsed / 80) * 0.25 : Math.max(1, 1.1 - (elapsed - 80) / 160);
 
-    // 單側/直向模式顯示在軌道中央；雙側夾影片模式顯示於中央影片偏下方，不遮擋影片主體
+    // 單側 / 直向 / 隱藏影片置中模式顯示在軌道中央；雙側夾影片模式顯示於中央影片偏下方
     const cx =
-      layout.isPortraitMobile || settings.layoutMode === 'classic-left'
+      layout.isPortraitMobile || settings.hideVideo || settings.layoutMode === 'classic-left'
         ? layout.groups[0].x + layout.groups[0].w / 2
         : layout.videoRect.x + layout.videoRect.w / 2;
     const cy = layout.isPortraitMobile
       ? layout.trackTop + (layout.judgeY - layout.trackTop) * 0.42
-      : settings.layoutMode === 'classic-left'
+      : settings.hideVideo || settings.layoutMode === 'classic-left'
       ? layout.judgeY - (layout.isCompactHeight ? 95 : 140)
       : layout.judgeY - (layout.isCompactHeight ? 72 : 96);
 
