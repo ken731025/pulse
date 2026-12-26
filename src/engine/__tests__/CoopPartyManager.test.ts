@@ -72,6 +72,29 @@ describe('CoopTracker', () => {
     expect(report.headline).toContain('73%');
   });
 
+  it('5k+s 右轉盤模式正確劃分 P1 (K1+K2+K3) 與 P2 (K4+K5+轉盤) 並在 P2 漏轉盤時產出 P2 轉盤戰犯文案', () => {
+    const tracker = new CoopTracker('5k+s', 'right');
+
+    expect(tracker.getPlayerForLane(1)).toBe(1);
+    expect(tracker.getPlayerForLane(2)).toBe(1);
+    expect(tracker.getPlayerForLane(3)).toBe(1);
+    expect(tracker.getPlayerForLane(4)).toBe(2);
+    expect(tracker.getPlayerForLane(5)).toBe(2);
+    expect(tracker.getPlayerForLane(0)).toBe(2);
+
+    for (let i = 0; i < 4; i++) {
+      expect(tracker.recordJudge(0, 'POOR')).toBe(2);
+    }
+    expect(tracker.recordJudge(1, 'P-GREAT')).toBe(1);
+
+    const report = tracker.buildBlameReport(true, 62);
+    expect(report.culprit).toBe('P2');
+    expect(report.p2Misses).toBe(4);
+    expect(report.headline).toContain('P2');
+    expect(report.headline).toContain('轉盤');
+    expect(report.headline).toContain('62%');
+  });
+
   it('雙方失誤次數相同（含零失誤）時判定為 TIE 並支援 reset()', () => {
     const tracker = new CoopTracker('4k');
     tracker.recordJudge(0, 'P-GREAT');

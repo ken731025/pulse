@@ -79,10 +79,24 @@ export function loadSettings(): PlayerSettings {
         ? parsed.harmonicInstrument
         : DEFAULT_SETTINGS.harmonicInstrument;
 
+    const normalizedTrackStyle: PlayerSettings['trackStyle'] =
+      parsed.trackStyle === 'auto' ||
+      parsed.trackStyle === 'bm98-classic' ||
+      parsed.trackStyle === 'touch-wide'
+        ? parsed.trackStyle
+        : DEFAULT_SETTINGS.trackStyle;
+
+    const normalizedScratchSide: PlayerSettings['scratchSide'] =
+      parsed.scratchSide === 'right' || parsed.scratchSide === 'left'
+        ? parsed.scratchSide
+        : DEFAULT_SETTINGS.scratchSide;
+
     const merged: PlayerSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
       gaugeMode: normalizedGaugeMode,
+      trackStyle: normalizedTrackStyle,
+      scratchSide: normalizedScratchSide,
       survivalMissLimit: parsed.survivalMissLimit ?? DEFAULT_SETTINGS.survivalMissLimit,
       playerName:
         typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0

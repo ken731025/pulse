@@ -915,6 +915,62 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                     </div>
                   </button>
                 </div>
+
+                {/* 軌道視覺風格與轉盤位置一鍵切換 */}
+                <div
+                  style={{
+                    marginTop: 10,
+                    paddingTop: 10,
+                    borderTop: '1px solid rgba(148,163,184,0.14)',
+                    display: 'grid',
+                    gridTemplateColumns: '1fr auto',
+                    gap: 8,
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>
+                      按鍵版面風格（電腦自動套用 BM98 緊湊窄軌）
+                    </div>
+                    <div className="pill-toggle" style={{ width: '100%' }}>
+                      {(
+                        [
+                          ['auto', '自動'],
+                          ['bm98-classic', 'BM98 緊湊'],
+                          ['touch-wide', '觸控寬鍵'],
+                        ] as const
+                      ).map(([styleVal, label]) => (
+                        <button
+                          key={styleVal}
+                          style={{ flex: 1, justifyContent: 'center', padding: '4px 6px', fontSize: 11 }}
+                          className={settings.trackStyle === styleVal ? 'active' : ''}
+                          onClick={() => onUpdateSettings({ ...settings, trackStyle: styleVal })}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>5K+S 轉盤</div>
+                    <div className="pill-toggle">
+                      <button
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        className={settings.scratchSide === 'right' ? 'active' : ''}
+                        onClick={() => onUpdateSettings({ ...settings, scratchSide: 'right' })}
+                      >
+                        右(BM98)
+                      </button>
+                      <button
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        className={settings.scratchSide === 'left' ? 'active-pink' : ''}
+                        onClick={() => onUpdateSettings({ ...settings, scratchSide: 'left' })}
+                      >
+                        左(IIDX)
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* 關卡血條難度選擇器（支援關門挑戰模式） */}

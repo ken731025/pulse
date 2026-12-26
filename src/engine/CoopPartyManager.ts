@@ -1,5 +1,5 @@
 import type { KeyMode } from '../types/chart';
-import type { JudgeEvent, JudgeGrade } from '../types/game';
+import type { JudgeEvent, JudgeGrade, ScratchSide } from '../types/game';
 
 export type PartyMode = 'solo' | 'coop-2p' | 'versus-split' | 'tabletop-180';
 
@@ -41,32 +41,42 @@ const VERSUS_KEY_MAP: Readonly<Record<string, PlayerLaneMapping>> = {
 
 /**
  * 2P 協力追蹤器：
- * - `5k+s` 模式：P1 負責轉盤 (lane 0) + K1 (1) + K2 (2)；P2 負責 K3 (3) + K4 (4) + K5 (5)
+ * - `5k+s` (left 轉盤)：P1 負責轉盤 (0) + K1 (1) + K2 (2)；P2 負責 K3 (3) + K4 (4) + K5 (5)
+ * - `5k+s` (right 轉盤)：P1 負責 K1 (1) + K2 (2) + K3 (3)；P2 負責 K4 (4) + K5 (5) + 轉盤 (0)
  * - `4k` 模式：P1 負責左 2 軌 (lane 0, 1)；P2 負責右 2 軌 (lane 2, 3)
  */
 export class CoopTracker {
   public readonly keyMode: KeyMode;
+  public readonly scratchSide: ScratchSide;
   public p1Misses = 0;
   public p2Misses = 0;
   public p1Perfects = 0;
   public p2Perfects = 0;
   public p1Hits = 0;
   public p2Hits = 0;
-  private p1ScratchMisses = 0;
+  private scratchMisses = 0;
 
-  constructor(keyMode: KeyMode = '5k+s') {
+  constructor(keyMode: KeyMode = '5k+s', scratchSide: ScratchSide = 'left') {
     this.keyMode = keyMode;
+    this.scratchSide = scratchSide;
   }
 
-  public static getPlayerForLane(keyMode: KeyMode, lane: number): 1 | 2 {
+  public static getPlayerForLane(
+    keyMode: KeyMode,
+    lane: number,
+    scratchSide: ScratchSide = 'left'
+  ): 1 | 2 {
     if (keyMode === '5k+s') {
+      if (scratchSide === 'right') {
+        return lane >= 1 && lane <= 3 ? 1 : 2;
+      }
       return lane <= 2 ? 1 : 2;
     }
     return lane <= 1 ? 1 : 2;
   }
 
   public getPlayerForLane(lane: number): 1 | 2 {
-    return CoopTracker.getPlayerForLane(this.keyMode, lane);
+    return CoopTracker.getPlayerForLane(this.keyMode, lane, this.scratchSide);
   }
 
   public reset(): void {
@@ -76,7 +86,7 @@ export class CoopTracker {
     this.p2Perfects = 0;
     this.p1Hits = 0;
     this.p2Hits = 0;
-    this.p1ScratchMisses = 0;
+    this.scratchMisses = 0;
   }
 
   /**
@@ -89,12 +99,13 @@ export class CoopTracker {
     const player = this.getPlayerForLane(lane);
     const isMiss = grade === 'BAD' || grade === 'POOR';
 
+    if (isMiss && this.keyMode === '5k+s' && lane === 0) {
+      this.scratchMisses++;
+    }
+
     if (player === 1) {
       if (isMiss) {
         this.p1Misses++;
-        if (this.keyMode === '5k+s' && lane === 0) {
-          this.p1ScratchMisses++;
-        }
       } else {
         this.p1Hits++;
         if (grade === 'P-GREAT') {
@@ -151,19 +162,24 @@ export class CoopTracker {
         ? `在 ${Math.max(0, Math.min(100, Math.round(failProgress)))}% `
         : '';
 
+    const scratchOwner: 1 | 2 = this.scratchSide === 'right' ? 2 : 1;
+    const ownerMisses = scratchOwner === 1 ? this.p1Misses : this.p2Misses;
     const scratchHeavyFail =
       this.keyMode === '5k+s' &&
-      this.p1ScratchMisses >= 3 &&
-      this.p1ScratchMisses * 2 >= this.p1Misses;
+      this.scratchMisses >= 3 &&
+      this.scratchMisses * 2 >= ownerMisses;
 
     if (failedOut) {
       if (culprit === 'P1') {
-        if (scratchHeavyFail) {
-          return `P1 漏接 ${this.p1ScratchMisses} 次轉盤${progressText}導致團隊翻車！`;
+        if (scratchHeavyFail && scratchOwner === 1) {
+          return `P1 漏接 ${this.scratchMisses} 次轉盤${progressText}導致團隊翻車！`;
         }
         return `頭號戰犯 P1！${progressText}狂漏 ${this.p1Misses} 顆音符直接送團隊下去！`;
       }
       if (culprit === 'P2') {
+        if (scratchHeavyFail && scratchOwner === 2) {
+          return `P2 漏接 ${this.scratchMisses} 次轉盤${progressText}導致團隊翻車！`;
+        }
         return `頭號戰犯 P2！右半邊失守漏接 ${this.p2Misses} 次${progressText}導致團隊翻車！`;
       }
       return `雙人同歸於盡！P1 與 P2 各漏 ${this.p1Misses} 次${progressText}攜手翻車！`;
@@ -183,13 +199,16 @@ export class CoopTracker {
     }
 
     if (culprit === 'P1') {
-      if (scratchHeavyFail) {
-        return `驚險過關！但 P1 漏接 ${this.p1ScratchMisses} 次轉盤差點把團隊送走！`;
+      if (scratchHeavyFail && scratchOwner === 1) {
+        return `驚險過關！但 P1 漏接 ${this.scratchMisses} 次轉盤差點把團隊送走！`;
       }
       return `P2 辛苦扛過關！P1 漏接 ${this.p1Misses} 次（P2 僅 ${this.p2Misses} 次），戰犯就是你！`;
     }
 
     if (culprit === 'P2') {
+      if (scratchHeavyFail && scratchOwner === 2) {
+        return `驚險過關！但 P2 漏接 ${this.scratchMisses} 次轉盤差點把團隊送走！`;
+      }
       return `P1 辛苦扛過關！P2 漏接 ${this.p2Misses} 次（P1 僅 ${this.p1Misses} 次），宵夜 P2 請客！`;
     }
 

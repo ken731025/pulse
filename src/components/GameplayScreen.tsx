@@ -373,12 +373,18 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     }
 
     coopTrackerRef.current =
-      activeParty === 'coop-2p' ? new CoopTracker(effectiveChart.keyMode) : null;
+      activeParty === 'coop-2p'
+        ? new CoopTracker(effectiveChart.keyMode, settingsRef.current.scratchSide)
+        : null;
 
     // #7 MV 破牆立交橋跨軌音符規劃
     crossOriginsRef.current = versusActive
       ? undefined
-      : assignCrossBridgeOrigins(engine.notes, effectiveChart.keyMode);
+      : assignCrossBridgeOrigins(
+          engine.notes,
+          effectiveChart.keyMode,
+          settingsRef.current.scratchSide
+        );
 
     // #8 時間扭曲控制器重置
     chronoRef.current.reset();
@@ -672,7 +678,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               );
               layoutMetricsRef.current = metrics;
 
-              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}-${curSettings.laneWidthScale.toFixed(2)}-${activeParty}`;
+              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}-${curSettings.laneWidthScale.toFixed(2)}-${metrics.resolvedStyle}-${metrics.scratchSide}-${activeParty}`;
               if (sig !== lastRectSig) {
                 lastRectSig = sig;
                 setVideoRect(metrics.videoRect);
@@ -2296,6 +2302,68 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 </button>
               </div>
             </div>
+
+            <div>
+              <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>軌道風格與版面寬度</div>
+              <div className="pill-toggle" style={{ width: '100%' }}>
+                {(
+                  [
+                    ['auto', '自動適配'],
+                    ['bm98-classic', 'BM98 緊湊'],
+                    ['touch-wide', '觸控寬鍵'],
+                  ] as const
+                ).map(([styleVal, label]) => (
+                  <button
+                    key={styleVal}
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }}
+                    className={settings.trackStyle === styleVal ? 'active' : ''}
+                    onClick={() => onUpdateSettings({ ...settings, trackStyle: styleVal })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {chart.keyMode === '5k+s' && (
+              <div>
+                <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>轉盤位置 (5K+S)</div>
+                <div className="pill-toggle" style={{ width: '100%' }}>
+                  <button
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }}
+                    className={settings.scratchSide === 'right' ? 'active' : ''}
+                    onClick={() => {
+                      onUpdateSettings({ ...settings, scratchSide: 'right' });
+                      if (engineRef.current && !isVersusMode) {
+                        crossOriginsRef.current = assignCrossBridgeOrigins(
+                          engineRef.current.notes,
+                          engineRef.current.chart.keyMode,
+                          'right'
+                        );
+                      }
+                    }}
+                  >
+                    右側（BM98 原味）
+                  </button>
+                  <button
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }}
+                    className={settings.scratchSide === 'left' ? 'active-pink' : ''}
+                    onClick={() => {
+                      onUpdateSettings({ ...settings, scratchSide: 'left' });
+                      if (engineRef.current && !isVersusMode) {
+                        crossOriginsRef.current = assignCrossBridgeOrigins(
+                          engineRef.current.notes,
+                          engineRef.current.chart.keyMode,
+                          'left'
+                        );
+                      }
+                    }}
+                  >
+                    左側（IIDX）
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>

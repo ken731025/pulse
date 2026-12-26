@@ -1,4 +1,5 @@
 import type { ChartNote, KeyMode } from '../types/chart';
+import type { ScratchSide } from '../types/game';
 
 /** 音符飛越立交橋並在軌道上方收束定位的進度門檻（82%） */
 export const BRIDGE_LOCK_PROGRESS = 0.82;
@@ -47,10 +48,26 @@ function isValidLane(lane: number, keyMode: KeyMode): boolean {
 
 /**
  * 取得 split-center 佈局下的對側鏡像起跳軌道：
- * - 5k+s: 左群 0..2 <-> 右群 3..5（0<->5, 1<->4, 2<->3）
- * - 4k:   左群 0..1 <-> 右群 2..3（0<->3, 1<->2）
+ * - 5k+s (left 轉盤):  左群 [0, 1, 2] <-> 右群 [3, 4, 5]（0<->5, 1<->4, 2<->3）
+ * - 5k+s (right 轉盤): 左群 [1, 2, 3] <-> 右群 [4, 5, 0]（1<->0, 2<->5, 3<->4）
+ * - 4k:                左群 [0, 1]    <-> 右群 [2, 3]    （0<->3, 1<->2）
  */
-export function getOppositeLane(lane: number, keyMode: KeyMode): number {
+export function getOppositeLane(
+  lane: number,
+  keyMode: KeyMode,
+  scratchSide: ScratchSide = 'left'
+): number {
+  if (keyMode === '5k+s' && scratchSide === 'right') {
+    const rightPairs: Record<number, number> = {
+      1: 0,
+      2: 5,
+      3: 4,
+      4: 3,
+      5: 2,
+      0: 1,
+    };
+    return rightPairs[lane] ?? 5 - lane;
+  }
   const maxLane = keyMode === '5k+s' ? 5 : 3;
   return maxLane - lane;
 }
@@ -117,7 +134,8 @@ function scoreClimaxCandidate(
  */
 export function assignCrossBridgeOrigins(
   notes: readonly ChartNote[],
-  keyMode: KeyMode
+  keyMode: KeyMode,
+  scratchSide: ScratchSide = 'left'
 ): Map<string, number> {
   const result = new Map<string, number>();
   if (notes.length === 0) return result;
@@ -174,7 +192,7 @@ export function assignCrossBridgeOrigins(
     }
 
     const picked = eligible[bestEligibleIdx].note;
-    result.set(picked.id, getOppositeLane(picked.lane, keyMode));
+    result.set(picked.id, getOppositeLane(picked.lane, keyMode, scratchSide));
     lastPickedTimeMs = picked.timeMs;
 
     // 下一輪從本次挑選之後重新計算 16~24 顆距離

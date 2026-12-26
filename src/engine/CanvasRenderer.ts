@@ -1,9 +1,64 @@
 import type { KeyMode, LayoutMode } from '../types/chart';
-import { formatKeyCode, type JudgeGrade, type KeyBindings, type PlayerSettings } from '../types/game';
+import {
+  formatKeyCode,
+  type JudgeGrade,
+  type KeyBindings,
+  type PlayerSettings,
+  type ResolvedTrackStyle,
+  type ScratchSide,
+  type TrackStyle,
+} from '../types/game';
 import type { ChronoState } from './ChronoWarpController';
 import type { PartyMode } from './CoopPartyManager';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { GameEngine, RuntimeNote } from './GameEngine';
+
+/**
+ * 依據使用者偏好與當前裝置環境解析實際軌道風格：
+ * - 'bm98-classic' / 'touch-wide'：強制套用指定風格
+ * - 'auto'：直向手機或粗指標觸控裝置（iPhone / iPad）自動使用 'touch-wide'，
+ *           電腦桌機 / 筆電滑鼠鍵盤自動使用 'bm98-classic' 緊湊窄軌
+ */
+export function resolveTrackStyle(
+  trackStyle: TrackStyle | undefined,
+  width: number,
+  height: number
+): ResolvedTrackStyle {
+  if (trackStyle === 'bm98-classic' || trackStyle === 'touch-wide') {
+    return trackStyle;
+  }
+  const isPortraitMobile = width < 680 && height > width;
+  if (isPortraitMobile) return 'touch-wide';
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      return 'touch-wide';
+    }
+  }
+  return 'bm98-classic';
+}
+
+interface LaneColumnSpec {
+  lane: number;
+  w: number;
+  isScratch: boolean;
+  isBlue: boolean;
+}
+
+function buildSingleGroup5kSpecs(
+  keyW: number,
+  scratchW: number,
+  scratchSide: ScratchSide
+): LaneColumnSpec[] {
+  const keys: LaneColumnSpec[] = [
+    { lane: 1, w: keyW, isScratch: false, isBlue: false },
+    { lane: 2, w: keyW, isScratch: false, isBlue: true },
+    { lane: 3, w: keyW, isScratch: false, isBlue: false },
+    { lane: 4, w: keyW, isScratch: false, isBlue: true },
+    { lane: 5, w: keyW, isScratch: false, isBlue: false },
+  ];
+  const scratch: LaneColumnSpec = { lane: 0, w: scratchW, isScratch: true, isBlue: false };
+  return scratchSide === 'right' ? [...keys, scratch] : [scratch, ...keys];
+}
 
 export interface RenderExtras {
   crossOrigins?: Map<string, number>;
@@ -42,6 +97,8 @@ export interface LayoutMetrics {
   keyDeckHeight: number;
   isPortraitMobile: boolean;
   isCompactHeight: boolean;
+  resolvedStyle: ResolvedTrackStyle;
+  scratchSide: ScratchSide;
   videoRect: { x: number; y: number; w: number; h: number };
   groups: { x: number; w: number; side: 'left' | 'right' }[];
 }
@@ -103,15 +160,23 @@ export class CanvasRenderer {
     layoutMode: LayoutMode,
     keyMode: KeyMode,
     hideVideo = false,
-    laneWidthScale = 1.0
+    laneWidthScale = 1.0,
+    trackStyle: TrackStyle = 'touch-wide',
+    scratchSide: ScratchSide = 'right'
   ): LayoutMetrics {
     const isPortraitMobile = width < 680 && height > width;
     const isCompactHeight = height < 520;
     const scale = Math.max(0.7, Math.min(1.4, laneWidthScale || 1.0));
+    const resolvedStyle = resolveTrackStyle(trackStyle, width, height);
+    const isClassic = resolvedStyle === 'bm98-classic';
 
     const topMargin = isCompactHeight ? 42 : 56;
     const bottomHud = isCompactHeight ? 54 : 82;
-    const keyDeckHeight = isPortraitMobile
+    const keyDeckHeight = isClassic
+      ? isCompactHeight
+        ? 82
+        : 104
+      : isPortraitMobile
       ? 86
       : hideVideo
       ? isCompactHeight
@@ -136,19 +201,13 @@ export class CanvasRenderer {
       const judgeY = height - bottomHud - keyDeckHeight;
 
       if (keyMode === '5k+s') {
-        const scratchW = Math.round(availW * 0.21);
-        const keyW = Math.floor((availW - scratchW) / 5);
+        const targetW = isClassic ? Math.min(availW, Math.round(264 * scale)) : availW;
+        const scratchW = Math.round(targetW * 0.22);
+        const keyW = Math.floor((targetW - scratchW) / 5);
         const totalW = scratchW + keyW * 5;
         let cursor = Math.round((width - totalW) / 2);
         const startX = cursor;
-        const specs = [
-          { lane: 0, w: scratchW, isScratch: true, isBlue: false },
-          { lane: 1, w: keyW, isScratch: false, isBlue: false },
-          { lane: 2, w: keyW, isScratch: false, isBlue: true },
-          { lane: 3, w: keyW, isScratch: false, isBlue: false },
-          { lane: 4, w: keyW, isScratch: false, isBlue: true },
-          { lane: 5, w: keyW, isScratch: false, isBlue: false },
-        ];
+        const specs = buildSingleGroup5kSpecs(keyW, scratchW, scratchSide);
         for (const s of specs) {
           lanes.push({
             lane: s.lane,
@@ -162,7 +221,8 @@ export class CanvasRenderer {
         }
         groups.push({ x: startX, w: totalW, side: 'left' });
       } else {
-        const keyW = Math.floor(availW / 4);
+        const targetW = isClassic ? Math.min(availW, Math.round(188 * scale)) : availW;
+        const keyW = Math.floor(targetW / 4);
         const totalW = keyW * 4;
         let cursor = Math.round((width - totalW) / 2);
         const startX = cursor;
@@ -187,6 +247,8 @@ export class CanvasRenderer {
         keyDeckHeight,
         isPortraitMobile: true,
         isCompactHeight,
+        resolvedStyle,
+        scratchSide,
         videoRect,
         groups,
       };
@@ -195,56 +257,98 @@ export class CanvasRenderer {
     const judgeY = height - bottomHud - keyDeckHeight;
     const trackTop = topMargin;
 
-    // 橫向／平板／桌機隱藏影片專注模式：佔滿約 82% 寬度（可再依 laneWidthScale 放大），手指敲擊寬大超好按！
+    // 橫向／平板／桌機隱藏影片專注模式：
+    // - bm98-classic：緊湊置中（5K+S 約 234~274px），眼睛不需左右掃視
+    // - touch-wide：佔滿約 82% 寬度，手指敲擊寬大超好按
     if (hideVideo) {
-      const safeSidePad = Math.max(24, Math.round(width * 0.055));
-      const maxUsableW = Math.max(280, width - safeSidePad * 2);
-      const baseTotalW = Math.min(maxUsableW, Math.min(960, Math.round(width * 0.82)));
-      const totalW = Math.max(280, Math.min(width - 20, Math.round(baseTotalW * scale)));
-
-      if (keyMode === '5k+s') {
-        const scratchW = Math.round(totalW * 0.21);
-        const keyW = Math.floor((totalW - scratchW) / 5);
-        const actualW = scratchW + keyW * 5;
-        let cursor = Math.round((width - actualW) / 2);
-        const startX = cursor;
-        const specs = [
-          { lane: 0, w: scratchW, isScratch: true, isBlue: false },
-          { lane: 1, w: keyW, isScratch: false, isBlue: false },
-          { lane: 2, w: keyW, isScratch: false, isBlue: true },
-          { lane: 3, w: keyW, isScratch: false, isBlue: false },
-          { lane: 4, w: keyW, isScratch: false, isBlue: true },
-          { lane: 5, w: keyW, isScratch: false, isBlue: false },
-        ];
-        for (const s of specs) {
-          lanes.push({
-            lane: s.lane,
-            x: cursor,
-            width: s.w,
-            isScratch: s.isScratch,
-            isBlueKey: s.isBlue,
-            side: 'left',
-          });
-          cursor += s.w;
+      if (isClassic) {
+        if (keyMode === '5k+s') {
+          const maxTotal = Math.max(210, width - 24);
+          const rawKeyW = Math.round(Math.max(36, Math.min(42, width * 0.034)) * scale);
+          const rawScratchW = Math.round(Math.max(54, Math.min(64, width * 0.052)) * scale);
+          const shrink =
+            rawKeyW * 5 + rawScratchW > maxTotal ? maxTotal / (rawKeyW * 5 + rawScratchW) : 1;
+          const keyW = Math.floor(rawKeyW * shrink);
+          const scratchW = Math.floor(rawScratchW * shrink);
+          const actualW = keyW * 5 + scratchW;
+          let cursor = Math.round((width - actualW) / 2);
+          const startX = cursor;
+          const specs = buildSingleGroup5kSpecs(keyW, scratchW, scratchSide);
+          for (const s of specs) {
+            lanes.push({
+              lane: s.lane,
+              x: cursor,
+              width: s.w,
+              isScratch: s.isScratch,
+              isBlueKey: s.isBlue,
+              side: 'left',
+            });
+            cursor += s.w;
+          }
+          groups.push({ x: startX, w: actualW, side: 'left' });
+        } else {
+          const maxTotal = Math.max(160, width - 24);
+          const rawKeyW = Math.round(Math.max(40, Math.min(48, width * 0.038)) * scale);
+          const keyW = Math.min(rawKeyW, Math.floor(maxTotal / 4));
+          const actualW = keyW * 4;
+          let cursor = Math.round((width - actualW) / 2);
+          const startX = cursor;
+          for (let i = 0; i < 4; i++) {
+            lanes.push({
+              lane: i,
+              x: cursor,
+              width: keyW,
+              isScratch: false,
+              isBlueKey: i === 1 || i === 2,
+              side: 'left',
+            });
+            cursor += keyW;
+          }
+          groups.push({ x: startX, w: actualW, side: 'left' });
         }
-        groups.push({ x: startX, w: actualW, side: 'left' });
       } else {
-        const keyW = Math.floor(totalW / 4);
-        const actualW = keyW * 4;
-        let cursor = Math.round((width - actualW) / 2);
-        const startX = cursor;
-        for (let i = 0; i < 4; i++) {
-          lanes.push({
-            lane: i,
-            x: cursor,
-            width: keyW,
-            isScratch: false,
-            isBlueKey: i === 1 || i === 2,
-            side: 'left',
-          });
-          cursor += keyW;
+        const safeSidePad = Math.max(24, Math.round(width * 0.055));
+        const maxUsableW = Math.max(280, width - safeSidePad * 2);
+        const baseTotalW = Math.min(maxUsableW, Math.min(960, Math.round(width * 0.82)));
+        const totalW = Math.max(280, Math.min(width - 20, Math.round(baseTotalW * scale)));
+
+        if (keyMode === '5k+s') {
+          const scratchW = Math.round(totalW * 0.21);
+          const keyW = Math.floor((totalW - scratchW) / 5);
+          const actualW = scratchW + keyW * 5;
+          let cursor = Math.round((width - actualW) / 2);
+          const startX = cursor;
+          const specs = buildSingleGroup5kSpecs(keyW, scratchW, scratchSide);
+          for (const s of specs) {
+            lanes.push({
+              lane: s.lane,
+              x: cursor,
+              width: s.w,
+              isScratch: s.isScratch,
+              isBlueKey: s.isBlue,
+              side: 'left',
+            });
+            cursor += s.w;
+          }
+          groups.push({ x: startX, w: actualW, side: 'left' });
+        } else {
+          const keyW = Math.floor(totalW / 4);
+          const actualW = keyW * 4;
+          let cursor = Math.round((width - actualW) / 2);
+          const startX = cursor;
+          for (let i = 0; i < 4; i++) {
+            lanes.push({
+              lane: i,
+              x: cursor,
+              width: keyW,
+              isScratch: false,
+              isBlueKey: i === 1 || i === 2,
+              side: 'left',
+            });
+            cursor += keyW;
+          }
+          groups.push({ x: startX, w: actualW, side: 'left' });
         }
-        groups.push({ x: startX, w: actualW, side: 'left' });
       }
       return {
         lanes,
@@ -253,6 +357,8 @@ export class CanvasRenderer {
         keyDeckHeight,
         isPortraitMobile: false,
         isCompactHeight,
+        resolvedStyle,
+        scratchSide,
         videoRect: { x: 0, y: topMargin, w: 0, h: 0 },
         groups,
       };
@@ -262,20 +368,18 @@ export class CanvasRenderer {
       const sidePad = Math.max(12, Math.round(width * 0.02));
       const maxTrackW = Math.max(220, width - sidePad * 2 - 190);
       if (keyMode === '5k+s') {
-        const rawScratchW = Math.round(Math.max(58, Math.min(104, width * 0.082)) * scale);
-        const rawKeyW = Math.round(Math.max(46, Math.min(78, width * 0.058)) * scale);
-        const shrink = rawScratchW + rawKeyW * 5 > maxTrackW ? maxTrackW / (rawScratchW + rawKeyW * 5) : 1;
+        const rawScratchW = isClassic
+          ? Math.round(Math.max(52, Math.min(62, width * 0.05)) * scale)
+          : Math.round(Math.max(58, Math.min(104, width * 0.082)) * scale);
+        const rawKeyW = isClassic
+          ? Math.round(Math.max(34, Math.min(42, width * 0.032)) * scale)
+          : Math.round(Math.max(46, Math.min(78, width * 0.058)) * scale);
+        const shrink =
+          rawScratchW + rawKeyW * 5 > maxTrackW ? maxTrackW / (rawScratchW + rawKeyW * 5) : 1;
         const scratchW = Math.floor(rawScratchW * shrink);
         const keyW = Math.floor(rawKeyW * shrink);
         let cursor = sidePad;
-        const specs = [
-          { lane: 0, w: scratchW, isScratch: true, isBlue: false },
-          { lane: 1, w: keyW, isScratch: false, isBlue: false },
-          { lane: 2, w: keyW, isScratch: false, isBlue: true },
-          { lane: 3, w: keyW, isScratch: false, isBlue: false },
-          { lane: 4, w: keyW, isScratch: false, isBlue: true },
-          { lane: 5, w: keyW, isScratch: false, isBlue: false },
-        ];
+        const specs = buildSingleGroup5kSpecs(keyW, scratchW, scratchSide);
         for (const s of specs) {
           lanes.push({
             lane: s.lane,
@@ -297,11 +401,15 @@ export class CanvasRenderer {
           keyDeckHeight,
           isPortraitMobile: false,
           isCompactHeight,
+          resolvedStyle,
+          scratchSide,
           videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
           groups,
         };
       } else {
-        const rawKeyW = Math.round(Math.max(58, Math.min(96, width * 0.078)) * scale);
+        const rawKeyW = isClassic
+          ? Math.round(Math.max(38, Math.min(46, width * 0.036)) * scale)
+          : Math.round(Math.max(58, Math.min(96, width * 0.078)) * scale);
         const keyW = Math.min(rawKeyW, Math.floor(maxTrackW / 4));
         let cursor = sidePad;
         for (let i = 0; i < 4; i++) {
@@ -325,18 +433,24 @@ export class CanvasRenderer {
           keyDeckHeight,
           isPortraitMobile: false,
           isCompactHeight,
+          resolvedStyle,
+          scratchSide,
           videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
           groups,
         };
       }
     } else {
-      // split-center：左右兩側軌道，正中央寬敞大螢幕播影片（支援 laneWidthScale 放大按鍵）
+      // split-center：左右兩側軌道，正中央寬敞大螢幕播影片（支援 bm98-classic 緊湊窄軌與 touch-wide 寬鍵）
       const edgePad = Math.max(10, Math.round(width * 0.015));
       const maxOneSideW = Math.max(110, Math.floor((width - edgePad * 2 - 190) / 2));
 
       if (keyMode === '5k+s') {
-        const rawScratchW = Math.round(Math.max(56, Math.min(94, width * 0.074)) * scale);
-        const rawKeyW = Math.round(Math.max(48, Math.min(76, width * 0.062)) * scale);
+        const rawScratchW = isClassic
+          ? Math.round(Math.max(50, Math.min(60, width * 0.048)) * scale)
+          : Math.round(Math.max(56, Math.min(94, width * 0.074)) * scale);
+        const rawKeyW = isClassic
+          ? Math.round(Math.max(34, Math.min(42, width * 0.032)) * scale)
+          : Math.round(Math.max(48, Math.min(76, width * 0.062)) * scale);
         const shrink =
           rawScratchW + rawKeyW * 2 > maxOneSideW
             ? maxOneSideW / (rawScratchW + rawKeyW * 2)
@@ -344,9 +458,70 @@ export class CanvasRenderer {
         const scratchW = Math.floor(rawScratchW * shrink);
         const keyW = Math.floor(rawKeyW * shrink);
 
-        // 左側：Scratch + K1 + K2
+        if (scratchSide === 'right') {
+          // 經典 BM98 右轉盤對稱分組：左側 [K1, K2, K3]，右側 [K4, K5, Scratch]
+          const rightGroupW = keyW * 2 + scratchW;
+          const leftKeyW = isClassic ? keyW : Math.round(rightGroupW / 3);
+          const leftGroupW = leftKeyW * 3;
+
+          let lx = edgePad;
+          const leftSpecs: LaneColumnSpec[] = [
+            { lane: 1, w: leftKeyW, isScratch: false, isBlue: false },
+            { lane: 2, w: leftKeyW, isScratch: false, isBlue: true },
+            { lane: 3, w: leftKeyW, isScratch: false, isBlue: false },
+          ];
+          for (const s of leftSpecs) {
+            lanes.push({
+              lane: s.lane,
+              x: lx,
+              width: s.w,
+              isScratch: s.isScratch,
+              isBlueKey: s.isBlue,
+              side: 'left',
+            });
+            lx += s.w;
+          }
+          groups.push({ x: edgePad, w: leftGroupW, side: 'left' });
+
+          const rxStart = width - edgePad - rightGroupW;
+          let rx = rxStart;
+          const rightSpecs: LaneColumnSpec[] = [
+            { lane: 4, w: keyW, isScratch: false, isBlue: true },
+            { lane: 5, w: keyW, isScratch: false, isBlue: false },
+            { lane: 0, w: scratchW, isScratch: true, isBlue: false },
+          ];
+          for (const s of rightSpecs) {
+            lanes.push({
+              lane: s.lane,
+              x: rx,
+              width: s.w,
+              isScratch: s.isScratch,
+              isBlueKey: s.isBlue,
+              side: 'right',
+            });
+            rx += s.w;
+          }
+          groups.push({ x: rxStart, w: rightGroupW, side: 'right' });
+
+          const vx = edgePad + leftGroupW + 12;
+          const vw = Math.max(160, rxStart - 12 - vx);
+          return {
+            lanes,
+            judgeY,
+            trackTop,
+            keyDeckHeight,
+            isPortraitMobile: false,
+            isCompactHeight,
+            resolvedStyle,
+            scratchSide,
+            videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
+            groups,
+          };
+        }
+
+        // IIDX 左轉盤分組：左側 [Scratch, K1, K2]，右側 [K3, K4, K5]
         let lx = edgePad;
-        const leftSpecs = [
+        const leftSpecs: LaneColumnSpec[] = [
           { lane: 0, w: scratchW, isScratch: true, isBlue: false },
           { lane: 1, w: keyW, isScratch: false, isBlue: false },
           { lane: 2, w: keyW, isScratch: false, isBlue: true },
@@ -365,8 +540,7 @@ export class CanvasRenderer {
         const leftGroupW = lx - edgePad;
         groups.push({ x: edgePad, w: leftGroupW, side: 'left' });
 
-        // 右側：K3 + K4 + K5（寬度比照視覺對稱）
-        const rightKeyW = Math.round(leftGroupW / 3);
+        const rightKeyW = isClassic ? keyW : Math.round(leftGroupW / 3);
         const rightGroupW = rightKeyW * 3;
         const rxStart = width - edgePad - rightGroupW;
         let rx = rxStart;
@@ -397,12 +571,16 @@ export class CanvasRenderer {
           keyDeckHeight,
           isPortraitMobile: false,
           isCompactHeight,
+          resolvedStyle,
+          scratchSide,
           videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
           groups,
         };
       } else {
         // 4K 對稱模式：左側 K1 + K2，右側 K3 + K4
-        const rawKeyW = Math.round(Math.max(62, Math.min(98, width * 0.088)) * scale);
+        const rawKeyW = isClassic
+          ? Math.round(Math.max(38, Math.min(46, width * 0.036)) * scale)
+          : Math.round(Math.max(62, Math.min(98, width * 0.088)) * scale);
         const keyW = Math.min(rawKeyW, Math.floor(maxOneSideW / 2));
         const groupW = keyW * 2;
 
@@ -428,6 +606,8 @@ export class CanvasRenderer {
           keyDeckHeight,
           isPortraitMobile: false,
           isCompactHeight,
+          resolvedStyle,
+          scratchSide,
           videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
           groups,
         };
@@ -484,8 +664,11 @@ export class CanvasRenderer {
       settings.layoutMode,
       engine.chart.keyMode,
       settings.hideVideo,
-      settings.laneWidthScale
+      settings.laneWidthScale,
+      settings.trackStyle,
+      settings.scratchSide
     );
+    const isClassic = layout.resolvedStyle === 'bm98-classic';
     const laneMap = new Map<number, LaneGeometry>();
     for (const lg of layout.lanes) laneMap.set(lg.lane, lg);
 
@@ -505,37 +688,75 @@ export class CanvasRenderer {
     const pxPerMs = 0.28 * settings.hiSpeed;
     const trackHeight = layout.judgeY - layout.trackTop;
 
-    // 1. 繪製軌道外框與半透明深色背板
+    // 1. 繪製軌道外框與背板
     for (const grp of layout.groups) {
       ctx.save();
-      ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
-      ctx.fillRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+      if (isClassic) {
+        // 經典 BM98 純黑高對比背板 + 雙層銀灰金屬街機外框
+        ctx.fillStyle = `rgba(2, 4, 8, ${Math.max(0.92, settings.laneOpacity)})`;
+        ctx.fillRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
 
-      // 霓虹側邊框發光
-      const borderGrad = ctx.createLinearGradient(0, layout.trackTop, 0, layout.judgeY + layout.keyDeckHeight);
-      borderGrad.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
-      borderGrad.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
-      borderGrad.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
-      ctx.strokeStyle = borderGrad;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(
+          grp.x + 2,
+          layout.trackTop + 2,
+          grp.w - 4,
+          trackHeight + layout.keyDeckHeight - 4
+        );
+      } else {
+        ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
+        ctx.fillRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+
+        // 霓虹側邊框發光
+        const borderGrad = ctx.createLinearGradient(0, layout.trackTop, 0, layout.judgeY + layout.keyDeckHeight);
+        borderGrad.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
+        borderGrad.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
+        borderGrad.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
+        ctx.strokeStyle = borderGrad;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+      }
       ctx.restore();
     }
 
     // 2. 繪製各軌底色、分隔線與按下時的光柱 (Key Beam)
-    for (const lg of layout.lanes) {
+    for (let i = 0; i < layout.lanes.length; i++) {
+      const lg = layout.lanes[i];
+      const prevLane = i > 0 ? layout.lanes[i - 1] : null;
+      const sameGroupAsPrev = prevLane !== null && prevLane.side === lg.side;
+
       // 軌道微底色區分
-      if (lg.isScratch) {
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
-        ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-      } else if (lg.isBlueKey) {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-        ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+      if (isClassic) {
+        if (lg.isScratch) {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.06)';
+          ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+        } else if (lg.isBlueKey) {
+          ctx.fillStyle = 'rgba(37, 99, 235, 0.05)';
+          ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+        }
+      } else {
+        if (lg.isScratch) {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
+          ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+        } else if (lg.isBlueKey) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+          ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+        }
       }
 
-      // 軌道分隔線
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-      ctx.lineWidth = 1;
+      // 軌道分隔線（經典模式在鍵區與轉盤交界加粗銀線，其餘用俐落細鐵絲軌道線）
+      const isScratchBoundary =
+        isClassic && sameGroupAsPrev && (lg.isScratch || prevLane!.isScratch);
+      ctx.strokeStyle = isScratchBoundary
+        ? 'rgba(148, 163, 184, 0.72)'
+        : isClassic
+        ? 'rgba(186, 200, 218, 0.34)'
+        : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = isScratchBoundary ? 2 : 1;
       ctx.beginPath();
       ctx.moveTo(lg.x, layout.trackTop);
       ctx.lineTo(lg.x, layout.judgeY);
@@ -547,7 +768,7 @@ export class CanvasRenderer {
       const beamAlpha = isDown ? 0.55 : Math.max(0, 0.42 * (1 - sinceFlash / 140));
 
       if (beamAlpha > 0.01) {
-        const beamH = Math.min(trackHeight, 260);
+        const beamH = Math.min(trackHeight, isClassic ? 210 : 260);
         const grad = ctx.createLinearGradient(0, layout.judgeY, 0, layout.judgeY - beamH);
         const beamColor = lg.isScratch
           ? `rgba(244, 63, 94, ${beamAlpha})`
@@ -564,20 +785,32 @@ export class CanvasRenderer {
     // 3. 繪製小節線（Measure Bar Lines）
     this.drawBeatLines(ctx, layout, engine, songTimeMs, pxPerMs);
 
-    // 4. 繪製判定線（零 shadowBlur 雙層發光霓虹橫條，速度提升 20 倍）
+    // 4. 繪製判定線（零 shadowBlur 高速繪製）
     for (const grp of layout.groups) {
-      ctx.fillStyle =
-        chronoState === 'bullet'
-          ? 'rgba(56, 189, 248, 0.34)'
-          : isOverclock
-          ? 'rgba(250, 204, 21, 0.34)'
-          : 'rgba(244, 63, 94, 0.28)';
-      ctx.fillRect(grp.x + 1, layout.judgeY - 7, grp.w - 2, 14);
-      ctx.fillStyle =
-        chronoState === 'bullet' ? '#38bdf8' : isOverclock ? '#f59e0b' : '#fb7185';
-      ctx.fillRect(grp.x + 1, layout.judgeY - 3, grp.w - 2, 6);
-      ctx.fillStyle = '#fff1f2';
-      ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 2);
+      if (isClassic && chronoState === 'normal') {
+        // 經典 BM98 招牌電光藍＋細白雙層判定條
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.38)';
+        ctx.fillRect(grp.x + 2, layout.judgeY - 5, grp.w - 4, 10);
+        ctx.fillStyle = '#2563eb';
+        ctx.fillRect(grp.x + 2, layout.judgeY - 3, grp.w - 4, 6);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(grp.x + 2, layout.judgeY - 2, grp.w - 4, 3);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 1);
+      } else {
+        ctx.fillStyle =
+          chronoState === 'bullet'
+            ? 'rgba(56, 189, 248, 0.34)'
+            : isOverclock
+            ? 'rgba(250, 204, 21, 0.34)'
+            : 'rgba(244, 63, 94, 0.28)';
+        ctx.fillRect(grp.x + 1, layout.judgeY - 7, grp.w - 2, 14);
+        ctx.fillStyle =
+          chronoState === 'bullet' ? '#38bdf8' : isOverclock ? '#f59e0b' : '#fb7185';
+        ctx.fillRect(grp.x + 1, layout.judgeY - 3, grp.w - 2, 6);
+        ctx.fillStyle = '#fff1f2';
+        ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 2);
+      }
     }
 
     // 判斷是否啟用「MV 破牆立交橋」跨螢幕飛越音符
@@ -600,7 +833,7 @@ export class CanvasRenderer {
     }
     ctx.clip();
 
-    const noteH = settings.hideVideo ? 18 : 15;
+    const noteH = isClassic ? 8 : settings.hideVideo ? 18 : 15;
     for (const note of engine.notes) {
       if (note.state === 'hit') continue;
       const lg = laneMap.get(note.lane);
@@ -630,14 +863,16 @@ export class CanvasRenderer {
       if (isLong) {
         const bodyTop = Math.min(tailY, drawHeadY);
         const bodyHeight = Math.max(4, drawHeadY - bodyTop);
-        const pad = lg.isScratch ? 8 : 7;
+        const pad = isClassic ? (lg.isScratch ? 7 : 5) : lg.isScratch ? 8 : 7;
 
         ctx.fillStyle = isMissed
           ? 'rgba(100,116,139,0.4)'
           : lg.isScratch
           ? 'rgba(244, 63, 94, 0.72)'
           : lg.isBlueKey
-          ? 'rgba(14, 165, 233, 0.72)'
+          ? isClassic
+            ? 'rgba(37, 99, 235, 0.78)'
+            : 'rgba(14, 165, 233, 0.72)'
           : 'rgba(203, 213, 225, 0.72)';
         ctx.fillRect(lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight);
 
@@ -649,41 +884,79 @@ export class CanvasRenderer {
           : lg.isBlueKey
           ? 'rgba(125, 211, 252, 0.92)'
           : 'rgba(255, 255, 255, 0.92)';
-        ctx.fillRect(lg.x + pad + 4, bodyTop, Math.max(2, lg.width - (pad + 4) * 2), bodyHeight);
+        ctx.fillRect(
+          lg.x + pad + (isClassic ? 2 : 4),
+          bodyTop,
+          Math.max(2, lg.width - (pad + (isClassic ? 2 : 4)) * 2),
+          bodyHeight
+        );
 
         // 長押尾端帽蓋
         ctx.fillStyle = lg.isScratch ? '#fda4af' : lg.isBlueKey ? '#7dd3fc' : '#ffffff';
-        ctx.fillRect(lg.x + pad - 1, bodyTop - 3, lg.width - (pad - 1) * 2, 5);
+        ctx.fillRect(lg.x + pad - 1, bodyTop - 3, lg.width - (pad - 1) * 2, isClassic ? 4 : 5);
       }
 
       // 單鍵 / 長押起點頭塊（零 shadowBlur 高速立體條）
-      const nx = lg.x + 3;
-      const nw = lg.width - 6;
+      const inset = isClassic ? 2 : 3;
+      const nx = lg.x + inset;
+      const nw = lg.width - inset * 2;
       const ny = drawHeadY - noteH / 2;
 
       if (isMissed) ctx.globalAlpha = 0.4;
 
-      if (lg.isScratch) {
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
-        ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
-        ctx.fillStyle = '#f43f5e';
-        ctx.fillRect(nx, ny, nw, noteH);
-        ctx.fillStyle = '#9f1239';
-        ctx.fillRect(nx, ny + noteH - 4, nw, 4);
-      } else if (lg.isBlueKey) {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-        ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
-        ctx.fillStyle = '#0ea5e9';
-        ctx.fillRect(nx, ny, nw, noteH);
-        ctx.fillStyle = '#0369a1';
-        ctx.fillRect(nx, ny + noteH - 4, nw, 4);
+      if (isClassic) {
+        // 經典 BM98 薄型金屬三段高反差音符條（頂高光 / 中主色 / 底陰影）
+        if (lg.isScratch) {
+          ctx.fillStyle = '#fda4af';
+          ctx.fillRect(nx, ny, nw, 2);
+          ctx.fillStyle = '#e11d48';
+          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
+          ctx.fillStyle = '#881337';
+          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
+        } else if (lg.isBlueKey) {
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillRect(nx, ny, nw, 2);
+          ctx.fillStyle = '#2563eb';
+          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
+          ctx.fillStyle = '#1e3a8a';
+          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
+        } else {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(nx, ny, nw, 2);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
+        }
+        // 俐落 1px 內框增加密集連打區隔度
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.fillRect(nx + 2, ny + 1, Math.max(2, nw - 4), 1);
       } else {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-        ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(nx, ny, nw, noteH);
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(nx, ny + noteH - 4, nw, 4);
+        if (lg.isScratch) {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
+          ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
+          ctx.fillStyle = '#f43f5e';
+          ctx.fillRect(nx, ny, nw, noteH);
+          ctx.fillStyle = '#9f1239';
+          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
+        } else if (lg.isBlueKey) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+          ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
+          ctx.fillStyle = '#0ea5e9';
+          ctx.fillRect(nx, ny, nw, noteH);
+          ctx.fillStyle = '#0369a1';
+          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
+        } else {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+          ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(nx, ny, nw, noteH);
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
+        }
+        // 高光內飾條
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.fillRect(nx + 3, ny + 2, nw - 6, 3);
       }
 
       // 超頻暴走狀態於音符疊加金焰光暈與熾焰頂邊
@@ -693,10 +966,6 @@ export class CanvasRenderer {
         ctx.fillStyle = '#facc15';
         ctx.fillRect(nx, ny - 1, nw, 3);
       }
-
-      // 高光內飾條
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.fillRect(nx + 3, ny + 2, nw - 6, 3);
 
       if (isMissed) ctx.globalAlpha = 1;
     }
@@ -731,7 +1000,11 @@ export class CanvasRenderer {
     }
 
     // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座
-    this.drawKeyDeck(ctx, layout, engine, settings.keyBindings);
+    if (isClassic) {
+      this.drawClassicBm98KeyDeck(ctx, layout, engine, settings.keyBindings, visualNowMs);
+    } else {
+      this.drawKeyDeck(ctx, layout, engine, settings.keyBindings);
+    }
 
     // 7. 更新與繪製命中爆發粒子
     this.updateAndDrawParticles(ctx, dtSec);
@@ -770,13 +1043,208 @@ export class CanvasRenderer {
       const y = layout.judgeY - (t - songTimeMs) * pxPerMs;
       if (y < layout.trackTop || y > layout.judgeY) continue;
       const isMeasure = b % 4 === 0;
-      ctx.strokeStyle = isMeasure ? 'rgba(148, 163, 184, 0.36)' : 'rgba(148, 163, 184, 0.1)';
-      ctx.lineWidth = isMeasure ? 1.5 : 1;
+      if (layout.resolvedStyle === 'bm98-classic') {
+        ctx.strokeStyle = isMeasure ? 'rgba(186, 200, 218, 0.42)' : 'rgba(148, 163, 184, 0.08)';
+        ctx.lineWidth = isMeasure ? 1.2 : 1;
+      } else {
+        ctx.strokeStyle = isMeasure ? 'rgba(148, 163, 184, 0.36)' : 'rgba(148, 163, 184, 0.1)';
+        ctx.lineWidth = isMeasure ? 1.5 : 1;
+      }
       for (const grp of layout.groups) {
         ctx.beginPath();
         ctx.moveTo(grp.x + 1, y);
         ctx.lineTo(grp.x + grp.w - 1, y);
         ctx.stroke();
+      }
+    }
+  }
+
+  /**
+   * 經典 BM98 K3.3x 復古街機琴鍵盤面（零 shadowBlur 高速繪製）：
+   * - 銀灰金屬機台面板外殼
+   * - 5K+S 錯位 3 白下 / 2 黑上立體街機琴鍵（4K 採外白下 / 內黑上輕微錯位）
+   * - 高對比金屬銀邊＋電藍環黑膠轉盤
+   * - 底部經典藍色迷你 LED 等化器＋推桿飾板
+   */
+  private drawClassicBm98KeyDeck(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    engine: GameEngine,
+    bindings: KeyBindings,
+    visualNowMs: number
+  ): void {
+    const deckTop = layout.judgeY + 3;
+    const deckH = layout.keyDeckHeight - 5;
+    const eqH = Math.min(22, Math.max(15, Math.round(deckH * 0.23)));
+    const mainH = Math.max(36, deckH - eqH - 4);
+    const labels =
+      engine.chart.keyMode === '5k+s'
+        ? bindings['5k+s'].lanes.map(formatKeyCode)
+        : bindings['4k'].lanes.map(formatKeyCode);
+
+    // 1. 每個群組底部的銀灰街機機台面板 + 迷你 EQ 飾板
+    for (const grp of layout.groups) {
+      const gx = grp.x + 2;
+      const gw = grp.w - 4;
+      const panelGrad = ctx.createLinearGradient(0, deckTop, 0, deckTop + deckH);
+      panelGrad.addColorStop(0, '#cbd5e1');
+      panelGrad.addColorStop(0.18, '#94a3b8');
+      panelGrad.addColorStop(0.72, '#64748b');
+      panelGrad.addColorStop(1, '#334155');
+      ctx.fillStyle = panelGrad;
+      ctx.fillRect(gx, deckTop, gw, deckH);
+
+      // 機殼頂高光與暗槽邊
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(gx, deckTop, gw, 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(gx, deckTop + mainH + 1, gw, 2);
+
+      // 底部迷你藍色 EQ 等化器與小推桿裝飾條
+      const eqTop = deckTop + mainH + 4;
+      const eqInnerH = Math.max(8, eqH - 2);
+      ctx.fillStyle = '#050b18';
+      ctx.fillRect(gx + 3, eqTop, gw - 6, eqInnerH);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(gx + 3, eqTop, gw - 6, eqInnerH);
+
+      // EQ 藍格動態燈柱（依據目前連擊與時間微微律動）
+      const eqCols = Math.max(6, Math.min(14, Math.floor((gw - 12) / 14)));
+      const cellW = (gw - 12) / eqCols;
+      const activeBoost = engine.lanePressed.some(Boolean) ? 0.28 : 0;
+      const ledH = Math.max(4, eqInnerH - 6);
+      for (let c = 0; c < eqCols; c++) {
+        const wave =
+          0.35 +
+          0.35 * Math.sin(visualNowMs * 0.008 + c * 0.95) +
+          activeBoost;
+        const barH = Math.max(2, Math.min(ledH, Math.round(ledH * wave)));
+        const cx = gx + 6 + c * cellW;
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(cx + 1, eqTop + 2 + (ledH - barH), Math.max(2, cellW - 3), barH);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(cx + 1, eqTop + 2 + (ledH - barH), Math.max(2, cellW - 3), 2);
+        // 底部小推桿刻度點
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(cx + Math.floor(cellW / 2) - 1, eqTop + eqInnerH - 3, 2, 2);
+      }
+    }
+
+    // 2. 繪製錯位立體街機按鍵與高對比黑膠轉盤
+    const is5k = engine.chart.keyMode === '5k+s';
+    for (const lg of layout.lanes) {
+      const pressed = engine.lanePressed[lg.lane];
+      const label = labels[lg.lane] ?? '';
+
+      if (lg.isScratch) {
+        // 轉盤深色金屬凹槽
+        const boxPad = 3;
+        const bx = lg.x + boxPad;
+        const bw = lg.width - boxPad * 2;
+        const by = deckTop + 3;
+        const bh = mainH - 4;
+        ctx.fillStyle = '#0b1120';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, bw, bh);
+
+        const cx = lg.x + lg.width / 2;
+        const cy = by + bh / 2;
+        const radius = Math.max(12, Math.min(bw * 0.45, bh * 0.45));
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(engine.scratchAngle);
+
+        // 外金屬邊框與經典電藍環（按下切亮粉紅/電青）
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fillStyle = '#090d16';
+        ctx.fill();
+        ctx.lineWidth = pressed ? 3 : 2.2;
+        ctx.strokeStyle = pressed ? '#fb7185' : '#3b82f6';
+        ctx.stroke();
+
+        // 唱片金屬溝槽與雙道高對比反光指針
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, -radius * 0.88);
+        ctx.lineTo(0, -radius * 0.24);
+        ctx.strokeStyle = pressed ? '#fda4af' : '#e2e8f0';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+
+        // 中心金屬軸
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.24, 0, Math.PI * 2);
+        ctx.fillStyle = pressed ? '#fb7185' : '#cbd5e1';
+        ctx.fill();
+        ctx.restore();
+
+        // 精簡鍵位標籤
+        ctx.fillStyle = pressed ? '#fecdd3' : '#93c5fd';
+        ctx.font = '700 9px Orbitron, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, cx, by + bh - 2);
+      } else {
+        // 錯位琴鍵位置計算：
+        // - 5K+S：白鍵 (K1/K3/K5) 在下排，黑鍵/藍軌 (K2/K4) 錯位在上排
+        // - 4K：外白鍵在下排、內藍鍵微錯位在上排
+        const padX = Math.max(2, Math.round(lg.width * 0.08));
+        const kx = lg.x + padX;
+        const kw = Math.max(16, lg.width - padX * 2);
+        const topOffset = lg.isBlueKey ? 3 : Math.round(mainH * (is5k ? 0.34 : 0.2));
+        const kh = lg.isBlueKey
+          ? Math.round(mainH * (is5k ? 0.56 : 0.64))
+          : Math.max(22, mainH - topOffset - 3);
+        const ky = deckTop + topOffset + (pressed ? 2 : 0);
+
+        // 鍵槽暗影底框
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(kx - 1, deckTop + topOffset - 1, kw + 2, kh + 3);
+
+        if (lg.isBlueKey) {
+          // 上排黑鍵（對應電藍音符，按下閃亮電光藍）
+          ctx.fillStyle = pressed ? '#38bdf8' : '#1e293b';
+          ctx.fillRect(kx, ky, kw, kh);
+          // 頂高光＋底斜角
+          ctx.fillStyle = pressed ? '#e0f2fe' : '#64748b';
+          ctx.fillRect(kx, ky, kw, 2);
+          ctx.fillStyle = pressed ? '#0284c7' : '#020617';
+          ctx.fillRect(kx, ky + kh - 3, kw, 3);
+          // 內嵌電藍識別細線
+          ctx.fillStyle = pressed ? '#ffffff' : '#3b82f6';
+          ctx.fillRect(kx + 2, ky + 3, kw - 4, 2);
+        } else {
+          // 下排白鍵（經典 BM98 亮白立體鍵帽，按下泛電藍白光）
+          ctx.fillStyle = pressed ? '#bae6fd' : '#f8fafc';
+          ctx.fillRect(kx, ky, kw, kh);
+          // 立體凹面內框
+          ctx.fillStyle = pressed ? '#7dd3fc' : '#e2e8f0';
+          ctx.fillRect(kx + 2, ky + 3, kw - 4, Math.max(4, kh - 8));
+          // 頂白光與底部立體厚度
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(kx, ky, kw, 2);
+          ctx.fillStyle = pressed ? '#38bdf8' : '#94a3b8';
+          ctx.fillRect(kx, ky + kh - 3, kw, 3);
+        }
+
+        // 鍵位小字（清晰不雜亂）
+        ctx.fillStyle = lg.isBlueKey
+          ? pressed
+            ? '#082f49'
+            : '#bae6fd'
+          : '#0f172a';
+        ctx.font = `700 ${kw >= 32 ? 11 : 9}px Orbitron, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, kx + kw / 2, ky + kh - Math.max(5, Math.round(kh * 0.2)));
       }
     }
   }
@@ -1396,6 +1864,8 @@ export class CanvasRenderer {
       keyDeckHeight,
       isPortraitMobile,
       isCompactHeight,
+      resolvedStyle: resolveTrackStyle(settings.trackStyle, width, height),
+      scratchSide: settings.scratchSide ?? 'right',
       videoRect,
       groups,
     };
@@ -1573,6 +2043,8 @@ export class CanvasRenderer {
       keyDeckHeight,
       isPortraitMobile,
       isCompactHeight,
+      resolvedStyle: resolveTrackStyle(settings.trackStyle, width, height),
+      scratchSide: settings.scratchSide ?? 'right',
       videoRect,
       groups: [group],
     };

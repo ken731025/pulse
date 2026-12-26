@@ -17,6 +17,9 @@ export type ClearRank = 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'F';
 export type GaugeMode = 'practice-nofail' | 'bm98-normal' | 'survival' | 'ex-hard';
 export type JudgeTimingPreset = 'relaxed' | 'arcade';
 export type FailReason = 'MISS_LIMIT' | 'GAUGE_ZERO';
+export type TrackStyle = 'auto' | 'bm98-classic' | 'touch-wide';
+export type ResolvedTrackStyle = 'bm98-classic' | 'touch-wide';
+export type ScratchSide = 'right' | 'left';
 
 export interface KeyBindings {
   '5k+s': {
@@ -38,6 +41,8 @@ export interface PlayerSettings {
   enableHitsound: boolean;  // 非 BMS 模式下啟用打擊音效
   videoBrightness: number;  // 0.25 ~ 1.0
   hideVideo: boolean;       // 隱藏影片專注模式（不斷音，直向全高／橫向置中軌道）
+  trackStyle: TrackStyle;   // 軌道視覺風格（auto: 電腦經典窄軌 / 觸控寬鍵；或手動強制）
+  scratchSide: ScratchSide; // 轉盤位置（right: 經典 BM98 右側轉盤 / left: IIDX 左側轉盤）
   laneWidthScale: number;   // 軌道與按鍵寬度倍率 (0.7 ~ 1.4)
   laneOpacity: number;      // 0.35 ~ 0.95
   gaugeMode: GaugeMode;
@@ -85,6 +90,8 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   enableHitsound: true,
   videoBrightness: 0.85,
   hideVideo: false,
+  trackStyle: 'auto',
+  scratchSide: 'right',
   laneWidthScale: 1.0,
   laneOpacity: 0.78,
   gaugeMode: 'bm98-normal',

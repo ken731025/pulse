@@ -12,6 +12,8 @@ import {
   type JudgeTimingPreset,
   type PartyMode,
   type PlayerSettings,
+  type ScratchSide,
+  type TrackStyle,
 } from '../types/game';
 
 interface SettingsModalProps {
@@ -295,6 +297,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 value={settings.videoBrightness}
                 onChange={(e) => update('videoBrightness', parseFloat(e.target.value))}
               />
+            </div>
+
+            <div>
+              <div style={{ fontSize: 13, marginBottom: 6 }}>軌道視覺風格 (Track Style)</div>
+              <div className="pill-toggle" style={{ width: '100%' }}>
+                {(
+                  [
+                    ['auto', '自動適配'],
+                    ['bm98-classic', 'BM98 經典緊湊'],
+                    ['touch-wide', '觸控寬鍵'],
+                  ] as [TrackStyle, string][]
+                ).map(([styleVal, label]) => (
+                  <button
+                    key={styleVal}
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 12 }}
+                    className={settings.trackStyle === styleVal ? 'active' : ''}
+                    onClick={() => update('trackStyle', styleVal)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                自動模式：電腦自動啟用 BM98 窄軌＋錯位琴鍵，iPhone／平板觸控自動保留寬鍵。
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 13, marginBottom: 6 }}>5K+S 轉盤位置 (Scratch Side)</div>
+              <div className="pill-toggle" style={{ width: '100%' }}>
+                {(
+                  [
+                    ['right', '右側轉盤（經典 BM98 原味）'],
+                    ['left', '左側轉盤（IIDX 風格）'],
+                  ] as [ScratchSide, string][]
+                ).map(([sideVal, label]) => (
+                  <button
+                    key={sideVal}
+                    style={{ flex: 1, justifyContent: 'center', fontSize: 12 }}
+                    className={
+                      settings.scratchSide === sideVal
+                        ? sideVal === 'right'
+                          ? 'active'
+                          : 'active-pink'
+                        : ''
+                    }
+                    onClick={() => update('scratchSide', sideVal)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>

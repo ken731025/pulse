@@ -94,6 +94,24 @@ describe('CrossNotePlanner', () => {
       }
     });
 
+    it('5k+s 右轉盤配置（BM98 原味）正確在左群 [1,2,3] 與右群 [4,5,0] 間跨側配對', () => {
+      const notes = buildTestChartNotes(160, '5k+s', 8_000, 220);
+      const origins = assignCrossBridgeOrigins(notes, '5k+s', 'right');
+      expect(origins.size).toBeGreaterThan(0);
+
+      const leftSet = new Set([1, 2, 3]);
+      const rightSet = new Set([4, 5, 0]);
+      const noteById = new Map(notes.map((n) => [n.id, n]));
+      for (const [noteId, originLane] of origins.entries()) {
+        const note = noteById.get(noteId)!;
+        if (leftSet.has(note.lane)) {
+          expect(rightSet.has(originLane)).toBe(true);
+        } else {
+          expect(leftSet.has(originLane)).toBe(true);
+        }
+      }
+    });
+
     it('4k 模式正確配對對側軌道（0..1 <-> 2..3）', () => {
       const notes = buildTestChartNotes(160, '4k', 8_000, 220);
       const origins = assignCrossBridgeOrigins(notes, '4k');
