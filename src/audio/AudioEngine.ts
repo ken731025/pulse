@@ -1,0 +1,435 @@
+import type { BgmEvent } from '../types/chart';
+
+export interface AudioClockState {
+  isPlaying: boolean;
+  isPaused: boolean;
+  currentTimeMs: number;
+}
+
+/**
+ * 高精度 Web Audio 引擎
+ * - 支援 Lead-in 負時間（音符先從頂端落下，0ms 精準起播音樂）
+ * - 支援單軌 AudioBuffer（內建示範曲 / MP3）
+ * - 支援 HTMLVideoElement 雙向平滑校正同步（MP4 MV 模式）
+ * - 支援 BMS Keysound 即時發聲與 BGM Lookahead 排程
+ */
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private hitsoundGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+
+  // 單軌播放狀態
+  private mainBuffer: AudioBuffer | null = null;
+  private mainSource: AudioBufferSourceNode | null = null;
+  private videoElement: HTMLVideoElement | null = null;
+  private useVideoAudio = false;
+
+  // BMS 模式狀態
+  private keysounds = new Map<string, AudioBuffer>();
+  private bgmEvents: BgmEvent[] = [];
+  private bgmCursor = 0;
+  private bgmTimer: number | null = null;
+  private isBmsMode = false;
+
+  // 時鐘狀態
+  private startCtxTime = 0; // 對應歌曲 time = 0ms 時的 AudioContext.currentTime
+  private pausedAtMs = -1800;
+  private playing = false;
+  private paused = false;
+  private playbackRate = 1.0;
+
+  // 音量與設定
+  private masterVolume = 0.85;
+  private hitsoundVolume = 0.55;
+  private enableHitsound = true;
+
+  // 內建合成打擊音緩衝
+  private clickBuffer: AudioBuffer | null = null;
+  private scratchBuffer: AudioBuffer | null = null;
+
+  public ensureContext(): AudioContext {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.masterVolume;
+
+      this.hitsoundGain = this.ctx.createGain();
+      this.hitsoundGain.gain.value = this.hitsoundVolume;
+
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.8;
+
+      this.masterGain.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+      this.hitsoundGain.connect(this.ctx.destination);
+
+      this.buildBuiltinHitsounds();
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  public getAnalyser(): AnalyserNode | null {
+    return this.analyser;
+  }
+
+  public setVolumes(master: number, hitsound: number, enableHitsound: boolean): void {
+    this.masterVolume = Math.max(0, Math.min(1, master));
+    this.hitsoundVolume = Math.max(0, Math.min(1, hitsound));
+    this.enableHitsound = enableHitsound;
+
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
+    }
+    if (this.hitsoundGain && this.ctx) {
+      this.hitsoundGain.gain.setValueAtTime(this.hitsoundVolume, this.ctx.currentTime);
+    }
+    if (this.videoElement && this.useVideoAudio) {
+      this.videoElement.volume = this.masterVolume;
+    }
+  }
+
+  public loadAudioBuffer(buffer: AudioBuffer, videoEl?: HTMLVideoElement | null): void {
+    this.stop();
+    this.isBmsMode = false;
+    this.mainBuffer = buffer;
+    this.videoElement = videoEl ?? null;
+    this.useVideoAudio = false;
+    if (this.videoElement) {
+      this.videoElement.muted = true;
+    }
+  }
+
+  public loadVideoAsAudio(videoEl: HTMLVideoElement): void {
+    this.stop();
+    this.isBmsMode = false;
+    this.mainBuffer = null;
+    this.videoElement = videoEl;
+    this.useVideoAudio = true;
+    this.videoElement.muted = false;
+    this.videoElement.volume = this.masterVolume;
+  }
+
+  public async loadBmsSounds(
+    files: Map<string, File>,
+    bgmEvents: BgmEvent[],
+    onProgress?: (loaded: number, total: number) => void
+  ): Promise<void> {
+    this.stop();
+    const ctx = this.ensureContext();
+    this.isBmsMode = true;
+    this.mainBuffer = null;
+    this.videoElement = null;
+    this.useVideoAudio = false;
+    this.keysounds.clear();
+    this.bgmEvents = [...bgmEvents].sort((a, b) => a.timeMs - b.timeMs);
+
+    const entries = Array.from(files.entries());
+    let loaded = 0;
+    const total = entries.length;
+
+    // 分批並行解碼避免瀏覽器同時解碼過多造成卡頓
+    const batchSize = 8;
+    for (let i = 0; i < entries.length; i += batchSize) {
+      const batch = entries.slice(i, i + batchSize);
+      await Promise.all(
+        batch.map(async ([id, file]) => {
+          try {
+            const arr = await file.arrayBuffer();
+            const decoded = await ctx.decodeAudioData(arr);
+            this.keysounds.set(id, decoded);
+          } catch {
+            // 單一音檔解碼失敗不中斷整曲載入
+          } finally {
+            loaded++;
+            onProgress?.(loaded, total);
+          }
+        })
+      );
+    }
+  }
+
+  public start(leadInMs = 1800, startOffsetMs = 0, rate = 1.0): void {
+    const ctx = this.ensureContext();
+    this.stopSourcesOnly();
+
+    this.playbackRate = rate;
+    const initialSongMs = startOffsetMs - leadInMs;
+    this.pausedAtMs = initialSongMs;
+    this.startCtxTime = ctx.currentTime - initialSongMs / (1000 * this.playbackRate);
+    this.playing = true;
+    this.paused = false;
+
+    this.schedulePlaybackFrom(initialSongMs);
+  }
+
+  public pause(): void {
+    if (!this.playing || this.paused) return;
+    this.pausedAtMs = this.getCurrentTimeMs();
+    this.paused = true;
+    this.playing = false;
+    this.stopSourcesOnly();
+    if (this.videoElement && !this.videoElement.paused) {
+      this.videoElement.pause();
+    }
+  }
+
+  public resume(): void {
+    if (!this.paused) return;
+    const ctx = this.ensureContext();
+    this.startCtxTime = ctx.currentTime - this.pausedAtMs / (1000 * this.playbackRate);
+    this.playing = true;
+    this.paused = false;
+    this.schedulePlaybackFrom(this.pausedAtMs);
+  }
+
+  public stop(): void {
+    this.playing = false;
+    this.paused = false;
+    this.pausedAtMs = 0;
+    this.stopSourcesOnly();
+    if (this.videoElement) {
+      this.videoElement.pause();
+      try {
+        this.videoElement.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public getCurrentTimeMs(): number {
+    if (!this.playing || !this.ctx) {
+      return this.pausedAtMs;
+    }
+    return (this.ctx.currentTime - this.startCtxTime) * 1000 * this.playbackRate;
+  }
+
+  public getState(): AudioClockState {
+    return {
+      isPlaying: this.playing,
+      isPaused: this.paused,
+      currentTimeMs: this.getCurrentTimeMs(),
+    };
+  }
+
+  /**
+   * 在動畫迴圈中呼叫：確保外部 `<video>` 與 AudioContext 主時鐘保持 ±35ms 內同步
+   */
+  public syncVideoElement(videoEl: HTMLVideoElement | null): void {
+    if (!videoEl) return;
+    const nowMs = this.getCurrentTimeMs();
+
+    if (!this.playing) {
+      if (!videoEl.paused) videoEl.pause();
+      return;
+    }
+
+    if (nowMs < 0) {
+      if (!videoEl.paused) videoEl.pause();
+      if (Math.abs(videoEl.currentTime) > 0.05) {
+        try {
+          videoEl.currentTime = 0;
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    const targetSec = nowMs / 1000;
+    if (videoEl.duration && targetSec >= videoEl.duration) {
+      if (!videoEl.paused) videoEl.pause();
+      return;
+    }
+
+    if (videoEl.paused && videoEl.readyState >= 2) {
+      videoEl.playbackRate = this.playbackRate;
+      if (Math.abs(videoEl.currentTime - targetSec) > 0.06) {
+        try {
+          videoEl.currentTime = targetSec;
+        } catch {
+          // ignore
+        }
+      }
+      void videoEl.play().catch(() => {});
+      return;
+    }
+
+    // 漂移超過 40ms 時做校正，避免頻繁 seek 造成畫面頓挫
+    const drift = Math.abs(videoEl.currentTime - targetSec);
+    if (drift > 0.045 && videoEl.readyState >= 2) {
+      try {
+        videoEl.currentTime = targetSec;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public playKeysound(keysoundId?: string, isScratch = false): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    if (this.isBmsMode && keysoundId) {
+      const buf = this.keysounds.get(keysoundId);
+      if (buf && this.masterGain) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(this.masterGain);
+        src.start(0);
+      }
+      return;
+    }
+
+    if (!this.enableHitsound || !this.hitsoundGain) return;
+    const buf = isScratch ? this.scratchBuffer : this.clickBuffer;
+    if (!buf) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.hitsoundGain);
+    src.start(0);
+  }
+
+  public playMetronomeTick(accent = false): void {
+    const ctx = this.ensureContext();
+    if (!this.hitsoundGain) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = accent ? 'triangle' : 'sine';
+    osc.frequency.value = accent ? 1320 : 880;
+    gain.gain.setValueAtTime(0.32, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.055);
+    osc.connect(gain);
+    gain.connect(this.hitsoundGain);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.06);
+  }
+
+  private schedulePlaybackFrom(songMs: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    if (this.isBmsMode) {
+      // 找到第一個 >= songMs 的 BGM 事件索引
+      this.bgmCursor = 0;
+      while (
+        this.bgmCursor < this.bgmEvents.length &&
+        this.bgmEvents[this.bgmCursor].timeMs < songMs - 20
+      ) {
+        this.bgmCursor++;
+      }
+      this.startBmsScheduler();
+      return;
+    }
+
+    if (this.mainBuffer && this.masterGain) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.mainBuffer;
+      src.playbackRate.value = this.playbackRate;
+      src.connect(this.masterGain);
+
+      if (songMs < 0) {
+        const delaySec = Math.abs(songMs) / (1000 * this.playbackRate);
+        src.start(ctx.currentTime + delaySec, 0);
+      } else {
+        const offsetSec = songMs / 1000;
+        if (offsetSec < this.mainBuffer.duration) {
+          src.start(ctx.currentTime, offsetSec);
+        }
+      }
+      this.mainSource = src;
+    }
+  }
+
+  private startBmsScheduler(): void {
+    if (this.bgmTimer !== null) {
+      window.clearInterval(this.bgmTimer);
+    }
+    const lookaheadMs = 140;
+    this.bgmTimer = window.setInterval(() => {
+      if (!this.playing || !this.ctx || !this.masterGain) return;
+      const nowMs = this.getCurrentTimeMs();
+      while (
+        this.bgmCursor < this.bgmEvents.length &&
+        this.bgmEvents[this.bgmCursor].timeMs <= nowMs + lookaheadMs
+      ) {
+        const ev = this.bgmEvents[this.bgmCursor];
+        this.bgmCursor++;
+        const buf = this.keysounds.get(ev.keysoundId);
+        if (!buf) continue;
+        const deltaSec = (ev.timeMs - nowMs) / (1000 * this.playbackRate);
+        const startAt = Math.max(this.ctx.currentTime, this.ctx.currentTime + deltaSec);
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = this.playbackRate;
+        src.connect(this.masterGain);
+        src.start(startAt);
+      }
+    }, 25);
+  }
+
+  private stopSourcesOnly(): void {
+    if (this.mainSource) {
+      try {
+        this.mainSource.stop();
+        this.mainSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.mainSource = null;
+    }
+    if (this.bgmTimer !== null) {
+      window.clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  private buildBuiltinHitsounds(): void {
+    if (!this.ctx) return;
+    const sr = this.ctx.sampleRate;
+
+    // 1. 清脆電子按鍵打擊音 (Click)
+    const clickLen = Math.floor(sr * 0.045);
+    const clickBuf = this.ctx.createBuffer(1, clickLen, sr);
+    const clickData = clickBuf.getChannelData(0);
+    for (let i = 0; i < clickLen; i++) {
+      const t = i / sr;
+      const env = Math.exp(-t * 95);
+      const tone = Math.sin(2 * Math.PI * (1450 - t * 9000) * t);
+      const noise = (Math.random() * 2 - 1) * 0.25;
+      clickData[i] = (tone * 0.75 + noise) * env * 0.55;
+    }
+    this.clickBuffer = clickBuf;
+
+    // 2. BM98 風格轉盤刮碟聲 (Scratch)
+    const scrLen = Math.floor(sr * 0.095);
+    const scrBuf = this.ctx.createBuffer(1, scrLen, sr);
+    const scrData = scrBuf.getChannelData(0);
+    for (let i = 0; i < scrLen; i++) {
+      const t = i / sr;
+      const env = Math.sin(Math.PI * Math.min(1, t / 0.095)) * Math.exp(-t * 14);
+      const freq = 320 + 2100 * Math.sin(t * 68);
+      const saw = ((t * freq) % 1) * 2 - 1;
+      const hiss = (Math.random() * 2 - 1) * 0.35;
+      scrData[i] = (saw * 0.55 + hiss) * env * 0.5;
+    }
+    this.scratchBuffer = scrBuf;
+  }
+
+  public dispose(): void {
+    this.stop();
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+  }
+}
+
+export const sharedAudioEngine = new AudioEngine();

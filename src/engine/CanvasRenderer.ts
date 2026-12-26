@@ -1,0 +1,711 @@
+import type { KeyMode, LayoutMode } from '../types/chart';
+import { formatKeyCode, type JudgeGrade, type KeyBindings, type PlayerSettings } from '../types/game';
+import type { GameEngine } from './GameEngine';
+
+interface HitParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  size: number;
+}
+
+interface LaneGeometry {
+  lane: number;
+  x: number;
+  width: number;
+  isScratch: boolean;
+  isBlueKey: boolean;
+  side: 'left' | 'right';
+}
+
+interface LayoutMetrics {
+  lanes: LaneGeometry[];
+  judgeY: number;
+  trackTop: number;
+  keyDeckHeight: number;
+  videoRect: { x: number; y: number; w: number; h: number };
+  groups: { x: number; w: number; side: 'left' | 'right' }[];
+}
+
+const JUDGE_COLORS: Record<JudgeGrade, { main: string; glow: string }> = {
+  'P-GREAT': { main: '#fef08a', glow: '#22d3ee' },
+  GREAT: { main: '#facc15', glow: '#f59e0b' },
+  GOOD: { main: '#38bdf8', glow: '#0284c7' },
+  BAD: { main: '#e879f9', glow: '#a21caf' },
+  POOR: { main: '#fb7185', glow: '#be123c' },
+};
+
+/**
+ * 專責 60~144Hz 高幀率繪製：
+ * - 經典 BM98 單側佈局（classic-left）
+ * - 對稱夾心影院佈局（split-center）
+ * - 音符下落、長押光帶、小節線、按鍵光柱、轉盤動畫、判定爆炸粒子
+ */
+export class CanvasRenderer {
+  private particles: HitParticle[] = [];
+  private lastJudgeId = -1;
+
+  public spawnHitBurst(laneX: number, laneW: number, judgeY: number, grade: JudgeGrade): void {
+    const colors = JUDGE_COLORS[grade];
+    const count = grade === 'P-GREAT' ? 20 : grade === 'GREAT' ? 14 : 8;
+    const cx = laneX + laneW / 2;
+    for (let i = 0; i < count; i++) {
+      const angle = -Math.PI * Math.random();
+      const speed = 1.8 + Math.random() * 5.2;
+      this.particles.push({
+        x: cx + (Math.random() - 0.5) * laneW * 0.65,
+        y: judgeY,
+        vx: Math.cos(angle) * speed * (Math.random() > 0.5 ? 1 : -1) * 0.85,
+        vy: Math.sin(angle) * speed - 1.2,
+        life: 0,
+        maxLife: 0.28 + Math.random() * 0.26,
+        color: i % 2 === 0 ? colors.main : colors.glow,
+        size: 2.2 + Math.random() * 3.4,
+      });
+    }
+  }
+
+  public computeLayout(
+    width: number,
+    height: number,
+    layoutMode: LayoutMode,
+    keyMode: KeyMode
+  ): LayoutMetrics {
+    const topMargin = 58;
+    const bottomHud = 84;
+    const keyDeckHeight = 82;
+    const judgeY = height - bottomHud - keyDeckHeight;
+    const trackTop = topMargin;
+
+    const lanes: LaneGeometry[] = [];
+    const groups: { x: number; w: number; side: 'left' | 'right' }[] = [];
+
+    if (layoutMode === 'classic-left') {
+      const sidePad = Math.max(20, Math.round(width * 0.025));
+      if (keyMode === '5k+s') {
+        const scratchW = Math.max(66, Math.min(92, Math.round(width * 0.068)));
+        const keyW = Math.max(46, Math.min(64, Math.round(width * 0.045)));
+        let cursor = sidePad;
+        const specs = [
+          { lane: 0, w: scratchW, isScratch: true, isBlue: false },
+          { lane: 1, w: keyW, isScratch: false, isBlue: false },
+          { lane: 2, w: keyW, isScratch: false, isBlue: true },
+          { lane: 3, w: keyW, isScratch: false, isBlue: false },
+          { lane: 4, w: keyW, isScratch: false, isBlue: true },
+          { lane: 5, w: keyW, isScratch: false, isBlue: false },
+        ];
+        for (const s of specs) {
+          lanes.push({
+            lane: s.lane,
+            x: cursor,
+            width: s.w,
+            isScratch: s.isScratch,
+            isBlueKey: s.isBlue,
+            side: 'left',
+          });
+          cursor += s.w;
+        }
+        groups.push({ x: sidePad, w: cursor - sidePad, side: 'left' });
+        const vx = cursor + 24;
+        const vw = Math.max(240, width - vx - 24);
+        return {
+          lanes,
+          judgeY,
+          trackTop,
+          keyDeckHeight,
+          videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
+          groups,
+        };
+      } else {
+        const keyW = Math.max(62, Math.min(82, Math.round(width * 0.062)));
+        let cursor = sidePad;
+        for (let i = 0; i < 4; i++) {
+          lanes.push({
+            lane: i,
+            x: cursor,
+            width: keyW,
+            isScratch: false,
+            isBlueKey: i === 1 || i === 2,
+            side: 'left',
+          });
+          cursor += keyW;
+        }
+        groups.push({ x: sidePad, w: cursor - sidePad, side: 'left' });
+        const vx = cursor + 24;
+        const vw = Math.max(240, width - vx - 24);
+        return {
+          lanes,
+          judgeY,
+          trackTop,
+          keyDeckHeight,
+          videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
+          groups,
+        };
+      }
+    } else {
+      // split-center：左右兩側軌道，正中央寬敞大螢幕播影片！
+      const edgePad = Math.max(14, Math.round(width * 0.015));
+
+      if (keyMode === '5k+s') {
+        const scratchW = Math.max(58, Math.min(80, Math.round(width * 0.058)));
+        const keyW = Math.max(46, Math.min(64, Math.round(width * 0.046)));
+
+        // 左側：Scratch + K1 + K2
+        let lx = edgePad;
+        const leftSpecs = [
+          { lane: 0, w: scratchW, isScratch: true, isBlue: false },
+          { lane: 1, w: keyW, isScratch: false, isBlue: false },
+          { lane: 2, w: keyW, isScratch: false, isBlue: true },
+        ];
+        for (const s of leftSpecs) {
+          lanes.push({
+            lane: s.lane,
+            x: lx,
+            width: s.w,
+            isScratch: s.isScratch,
+            isBlueKey: s.isBlue,
+            side: 'left',
+          });
+          lx += s.w;
+        }
+        const leftGroupW = lx - edgePad;
+        groups.push({ x: edgePad, w: leftGroupW, side: 'left' });
+
+        // 右側：K3 + K4 + K5（寬度比照視覺對稱）
+        const rightKeyW = Math.round(leftGroupW / 3);
+        const rightGroupW = rightKeyW * 3;
+        const rxStart = width - edgePad - rightGroupW;
+        let rx = rxStart;
+        const rightSpecs = [
+          { lane: 3, isBlue: false },
+          { lane: 4, isBlue: true },
+          { lane: 5, isBlue: false },
+        ];
+        for (const s of rightSpecs) {
+          lanes.push({
+            lane: s.lane,
+            x: rx,
+            width: rightKeyW,
+            isScratch: false,
+            isBlueKey: s.isBlue,
+            side: 'right',
+          });
+          rx += rightKeyW;
+        }
+        groups.push({ x: rxStart, w: rightGroupW, side: 'right' });
+
+        const vx = edgePad + leftGroupW + 14;
+        const vw = Math.max(200, rxStart - 14 - vx);
+        return {
+          lanes,
+          judgeY,
+          trackTop,
+          keyDeckHeight,
+          videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
+          groups,
+        };
+      } else {
+        // 4K 對稱模式：左側 K1 + K2，右側 K3 + K4
+        const keyW = Math.max(60, Math.min(84, Math.round(width * 0.062)));
+        const groupW = keyW * 2;
+
+        lanes.push(
+          { lane: 0, x: edgePad, width: keyW, isScratch: false, isBlueKey: false, side: 'left' },
+          { lane: 1, x: edgePad + keyW, width: keyW, isScratch: false, isBlueKey: true, side: 'left' }
+        );
+        groups.push({ x: edgePad, w: groupW, side: 'left' });
+
+        const rxStart = width - edgePad - groupW;
+        lanes.push(
+          { lane: 2, x: rxStart, width: keyW, isScratch: false, isBlueKey: true, side: 'right' },
+          { lane: 3, x: rxStart + keyW, width: keyW, isScratch: false, isBlueKey: false, side: 'right' }
+        );
+        groups.push({ x: rxStart, w: groupW, side: 'right' });
+
+        const vx = edgePad + groupW + 14;
+        const vw = Math.max(200, rxStart - 14 - vx);
+        return {
+          lanes,
+          judgeY,
+          trackTop,
+          keyDeckHeight,
+          videoRect: { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud },
+          groups,
+        };
+      }
+    }
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    engine: GameEngine,
+    settings: PlayerSettings,
+    songTimeMs: number,
+    visualNowMs: number,
+    dtSec: number
+  ): LayoutMetrics {
+    ctx.clearRect(0, 0, width, height);
+
+    const layout = this.computeLayout(
+      width,
+      height,
+      settings.layoutMode,
+      engine.chart.keyMode
+    );
+    const laneMap = new Map<number, LaneGeometry>();
+    for (const lg of layout.lanes) laneMap.set(lg.lane, lg);
+
+    // 偵測新判定事件以觸發火花特效
+    if (engine.lastJudge && engine.lastJudge.timestampMs !== this.lastJudgeId) {
+      this.lastJudgeId = engine.lastJudge.timestampMs;
+      const lg = laneMap.get(engine.lastJudge.lane);
+      if (lg && engine.lastJudge.grade !== 'POOR') {
+        this.spawnHitBurst(lg.x, lg.width, layout.judgeY, engine.lastJudge.grade);
+      }
+    }
+
+    // 下落速度：pixels per ms
+    const pxPerMs = 0.28 * settings.hiSpeed;
+    const trackHeight = layout.judgeY - layout.trackTop;
+
+    // 1. 繪製軌道外框與半透明深色背板
+    for (const grp of layout.groups) {
+      ctx.save();
+      ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
+      ctx.fillRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+
+      // 霓虹側邊框發光
+      const borderGrad = ctx.createLinearGradient(0, layout.trackTop, 0, layout.judgeY + layout.keyDeckHeight);
+      borderGrad.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
+      borderGrad.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
+      borderGrad.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
+      ctx.strokeStyle = borderGrad;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
+      ctx.restore();
+    }
+
+    // 2. 繪製各軌底色、分隔線與按下時的光柱 (Key Beam)
+    for (const lg of layout.lanes) {
+      // 軌道微底色區分
+      if (lg.isScratch) {
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
+        ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+      } else if (lg.isBlueKey) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
+        ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
+      }
+
+      // 軌道分隔線
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lg.x, layout.trackTop);
+      ctx.lineTo(lg.x, layout.judgeY);
+      ctx.stroke();
+
+      // 按鍵光柱 (Key Beam)
+      const isDown = engine.lanePressed[lg.lane];
+      const sinceFlash = visualNowMs - engine.laneFlashTime[lg.lane];
+      const beamAlpha = isDown ? 0.55 : Math.max(0, 0.42 * (1 - sinceFlash / 140));
+
+      if (beamAlpha > 0.01) {
+        const beamH = Math.min(trackHeight, 260);
+        const grad = ctx.createLinearGradient(0, layout.judgeY, 0, layout.judgeY - beamH);
+        const beamColor = lg.isScratch
+          ? `rgba(244, 63, 94, ${beamAlpha})`
+          : lg.isBlueKey
+          ? `rgba(56, 189, 248, ${beamAlpha})`
+          : `rgba(226, 232, 240, ${beamAlpha * 0.88})`;
+        grad.addColorStop(0, beamColor);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(lg.x + 1, layout.judgeY - beamH, lg.width - 2, beamH);
+      }
+    }
+
+    // 3. 繪製小節線（Measure Bar Lines）
+    this.drawBeatLines(ctx, layout, engine, songTimeMs, pxPerMs);
+
+    // 4. 繪製判定線（發光霓虹橫條）
+    for (const grp of layout.groups) {
+      ctx.save();
+      ctx.shadowBlur = 16;
+      ctx.shadowColor = '#f43f5e';
+      ctx.fillStyle = '#fb7185';
+      ctx.fillRect(grp.x + 1, layout.judgeY - 3, grp.w - 2, 6);
+      ctx.fillStyle = '#fff1f2';
+      ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 2);
+      ctx.restore();
+    }
+
+    // 5. 繪製音符（包含長押尾帶與單鍵）
+    ctx.save();
+    // 裁切在軌道可視範圍內
+    ctx.beginPath();
+    for (const grp of layout.groups) {
+      ctx.rect(grp.x, layout.trackTop, grp.w, trackHeight + 16);
+    }
+    ctx.clip();
+
+    const noteH = 15;
+    for (const note of engine.notes) {
+      if (note.state === 'hit') continue;
+      const lg = laneMap.get(note.lane);
+      if (!lg) continue;
+
+      const headY = layout.judgeY - (note.timeMs - songTimeMs) * pxPerMs;
+      const tailY = note.endTimeMs
+        ? layout.judgeY - (note.endTimeMs - songTimeMs) * pxPerMs
+        : headY;
+
+      // 超出畫面上方或已完全過下方時略過
+      if (tailY < layout.trackTop - 30 && headY < layout.trackTop - 30) continue;
+      if (headY > layout.judgeY + 80 && tailY > layout.judgeY + 80) continue;
+
+      const drawHeadY = note.state === 'holding' ? layout.judgeY : headY;
+      const isMissed = note.state === 'missed';
+
+      // 長押本體光帶
+      if (note.endTimeMs && note.endTimeMs > note.timeMs) {
+        const bodyTop = Math.min(tailY, drawHeadY);
+        const bodyHeight = Math.max(4, drawHeadY - bodyTop);
+        const pad = lg.isScratch ? 8 : 7;
+
+        const bodyGrad = ctx.createLinearGradient(lg.x, bodyTop, lg.x + lg.width, bodyTop);
+        if (lg.isScratch) {
+          bodyGrad.addColorStop(0, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(244, 63, 94, 0.78)');
+          bodyGrad.addColorStop(0.5, isMissed ? 'rgba(148,163,184,0.5)' : 'rgba(253, 164, 175, 0.92)');
+          bodyGrad.addColorStop(1, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(244, 63, 94, 0.78)');
+        } else if (lg.isBlueKey) {
+          bodyGrad.addColorStop(0, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(14, 165, 233, 0.78)');
+          bodyGrad.addColorStop(0.5, isMissed ? 'rgba(148,163,184,0.5)' : 'rgba(125, 211, 252, 0.95)');
+          bodyGrad.addColorStop(1, isMissed ? 'rgba(100,116,139,0.4)' : 'rgba(14, 165, 233, 0.78)');
+        } else {
+          bodyGrad.addColorStop(0, isMissed ? 'rgba(100,116,139,0.35)' : 'rgba(203, 213, 225, 0.75)');
+          bodyGrad.addColorStop(0.5, isMissed ? 'rgba(148,163,184,0.45)' : 'rgba(255, 255, 255, 0.95)');
+          bodyGrad.addColorStop(1, isMissed ? 'rgba(100,116,139,0.35)' : 'rgba(203, 213, 225, 0.75)');
+        }
+
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight);
+
+        // 長押尾端帽蓋
+        ctx.fillStyle = lg.isScratch ? '#fda4af' : lg.isBlueKey ? '#7dd3fc' : '#ffffff';
+        ctx.fillRect(lg.x + pad - 1, bodyTop - 3, lg.width - (pad - 1) * 2, 6);
+      }
+
+      // 單鍵 / 長押起點頭塊（經典 BM98 立體發光條）
+      const nx = lg.x + 3;
+      const nw = lg.width - 6;
+      const ny = drawHeadY - noteH / 2;
+
+      ctx.save();
+      if (isMissed) {
+        ctx.globalAlpha = 0.4;
+      }
+
+      if (lg.isScratch) {
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = '#f43f5e';
+        const g = ctx.createLinearGradient(nx, ny, nx, ny + noteH);
+        g.addColorStop(0, '#fda4af');
+        g.addColorStop(0.45, '#f43f5e');
+        g.addColorStop(1, '#9f1239');
+        ctx.fillStyle = g;
+        this.roundRect(ctx, nx, ny, nw, noteH, 4);
+        ctx.fill();
+      } else if (lg.isBlueKey) {
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#38bdf8';
+        const g = ctx.createLinearGradient(nx, ny, nx, ny + noteH);
+        g.addColorStop(0, '#bae6fd');
+        g.addColorStop(0.5, '#0ea5e9');
+        g.addColorStop(1, '#0369a1');
+        ctx.fillStyle = g;
+        this.roundRect(ctx, nx, ny, nw, noteH, 3);
+        ctx.fill();
+      } else {
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = 'rgba(255,255,255,0.65)';
+        const g = ctx.createLinearGradient(nx, ny, nx, ny + noteH);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.55, '#e2e8f0');
+        g.addColorStop(1, '#94a3b8');
+        ctx.fillStyle = g;
+        this.roundRect(ctx, nx, ny, nw, noteH, 3);
+        ctx.fill();
+      }
+
+      // 高光內飾條
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fillRect(nx + 4, ny + 2, nw - 8, 3);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座
+    this.drawKeyDeck(ctx, layout, engine, settings.keyBindings);
+
+    // 7. 更新與繪製命中爆發粒子
+    this.updateAndDrawParticles(ctx, dtSec);
+
+    // 8. 繪製判定大字、Combo 與 FAST/SLOW 提示
+    this.drawJudgeFeedback(ctx, layout, engine, settings, visualNowMs);
+
+    return layout;
+  }
+
+  private drawBeatLines(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    engine: GameEngine,
+    songTimeMs: number,
+    pxPerMs: number
+  ): void {
+    const bpm = engine.chart.bpm || 128;
+    const beatMs = 60_000 / bpm;
+    const visibleMs = (layout.judgeY - layout.trackTop) / pxPerMs + 200;
+    const startBeat = Math.max(0, Math.floor((songTimeMs - 100) / beatMs));
+    const endBeat = Math.ceil((songTimeMs + visibleMs) / beatMs);
+
+    for (let b = startBeat; b <= endBeat; b++) {
+      const t = b * beatMs;
+      const y = layout.judgeY - (t - songTimeMs) * pxPerMs;
+      if (y < layout.trackTop || y > layout.judgeY) continue;
+      const isMeasure = b % 4 === 0;
+      ctx.strokeStyle = isMeasure ? 'rgba(148, 163, 184, 0.36)' : 'rgba(148, 163, 184, 0.1)';
+      ctx.lineWidth = isMeasure ? 1.5 : 1;
+      for (const grp of layout.groups) {
+        ctx.beginPath();
+        ctx.moveTo(grp.x + 1, y);
+        ctx.lineTo(grp.x + grp.w - 1, y);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private drawKeyDeck(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    engine: GameEngine,
+    bindings: KeyBindings
+  ): void {
+    const deckTop = layout.judgeY + 4;
+    const deckH = layout.keyDeckHeight - 6;
+    const labels =
+      engine.chart.keyMode === '5k+s'
+        ? bindings['5k+s'].lanes.map(formatKeyCode)
+        : bindings['4k'].lanes.map(formatKeyCode);
+
+    for (const lg of layout.lanes) {
+      const pressed = engine.lanePressed[lg.lane];
+      const label = labels[lg.lane] ?? '';
+
+      if (lg.isScratch) {
+        // 繪製經典 BM98 旋轉黑膠轉盤
+        const cx = lg.x + lg.width / 2;
+        const cy = deckTop + deckH / 2;
+        const radius = Math.min(lg.width * 0.42, deckH * 0.44);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(engine.scratchAngle);
+
+        // 外發光環
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fillStyle = pressed ? '#3b0a18' : '#111827';
+        ctx.fill();
+        ctx.lineWidth = pressed ? 3.5 : 2.2;
+        ctx.strokeStyle = pressed ? '#fb7185' : '#f43f5e';
+        ctx.stroke();
+
+        // 唱片紋路與定位標記線
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.68, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, -radius * 0.88);
+        ctx.lineTo(0, -radius * 0.25);
+        ctx.strokeStyle = '#fda4af';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // 唱片中心軸
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.22, 0, Math.PI * 2);
+        ctx.fillStyle = pressed ? '#fda4af' : '#f43f5e';
+        ctx.fill();
+        ctx.restore();
+
+        // 鍵位標籤
+        ctx.fillStyle = '#fecdd3';
+        ctx.font = '700 10px Orbitron, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, cx, deckTop + deckH - 3);
+      } else {
+        // 街機發光琴鍵
+        const pad = 3;
+        const kx = lg.x + pad;
+        const kw = lg.width - pad * 2;
+        const kh = deckH - 8;
+        const ky = deckTop + (pressed ? 4 : 2);
+
+        ctx.save();
+        if (pressed) {
+          ctx.shadowBlur = 14;
+          ctx.shadowColor = lg.isBlueKey ? '#38bdf8' : '#ffffff';
+        }
+        const grad = ctx.createLinearGradient(kx, ky, kx, ky + kh);
+        if (lg.isBlueKey) {
+          grad.addColorStop(0, pressed ? '#7dd3fc' : '#1e3a5f');
+          grad.addColorStop(1, pressed ? '#0284c7' : '#0f172a');
+        } else {
+          grad.addColorStop(0, pressed ? '#ffffff' : '#334155');
+          grad.addColorStop(1, pressed ? '#bae6fd' : '#1e293b');
+        }
+        ctx.fillStyle = grad;
+        this.roundRect(ctx, kx, ky, kw, kh, 6);
+        ctx.fill();
+
+        ctx.strokeStyle = pressed
+          ? '#ffffff'
+          : lg.isBlueKey
+          ? 'rgba(56, 189, 248, 0.55)'
+          : 'rgba(226, 232, 240, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = pressed ? '#0f172a' : lg.isBlueKey ? '#bae6fd' : '#e2e8f0';
+        ctx.font = '700 13px Orbitron, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, kx + kw / 2, ky + kh - 14);
+      }
+    }
+  }
+
+  private drawJudgeFeedback(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    engine: GameEngine,
+    settings: PlayerSettings,
+    visualNowMs: number
+  ): void {
+    const judge = engine.lastJudge;
+    if (!judge) return;
+    const elapsed = visualNowMs - judge.timestampMs;
+    if (elapsed > 520) return;
+
+    const alpha = elapsed > 340 ? Math.max(0, 1 - (elapsed - 340) / 180) : 1;
+    const popScale = elapsed < 80 ? 0.85 + (elapsed / 80) * 0.25 : Math.max(1, 1.1 - (elapsed - 80) / 160);
+
+    // 單側模式顯示在左側軌道中央；雙側夾影片模式顯示於中央影片偏下方，不遮擋影片主體
+    const cx =
+      settings.layoutMode === 'classic-left'
+        ? layout.groups[0].x + layout.groups[0].w / 2
+        : layout.videoRect.x + layout.videoRect.w / 2;
+    const cy =
+      settings.layoutMode === 'classic-left'
+        ? layout.judgeY - 140
+        : layout.judgeY - 96;
+
+    const colors = JUDGE_COLORS[judge.grade];
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(cx, cy);
+    ctx.scale(popScale, popScale);
+    ctx.textAlign = 'center';
+
+    // P-GREAT 彩虹閃耀感
+    const flash = judge.grade === 'P-GREAT' && Math.floor(visualNowMs / 45) % 2 === 0;
+    ctx.shadowBlur = 18;
+    ctx.shadowColor = flash ? '#22d3ee' : colors.glow;
+    ctx.fillStyle = flash ? '#ffffff' : colors.main;
+    ctx.font = '900 30px Orbitron, sans-serif';
+    ctx.fillText(judge.grade, 0, 0);
+
+    // Combo 數字
+    if (engine.combo >= 2) {
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = 'rgba(34, 211, 238, 0.7)';
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 22px Orbitron, sans-serif';
+      ctx.fillText(`${engine.combo} COMBO`, 0, 30);
+    }
+
+    // FAST / SLOW 指示器
+    if (settings.showFastSlow && judge.grade !== 'P-GREAT' && judge.grade !== 'POOR') {
+      const isFast = judge.deltaMs < 0;
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = isFast ? '#38bdf8' : '#f43f5e';
+      ctx.fillStyle = isFast ? '#7dd3fc' : '#fda4af';
+      ctx.font = '700 12px Orbitron, sans-serif';
+      ctx.fillText(
+        `${isFast ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(judge.deltaMs))}ms`,
+        0,
+        -28
+      );
+    }
+
+    ctx.restore();
+  }
+
+  private updateAndDrawParticles(ctx: CanvasRenderingContext2D, dtSec: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dtSec;
+      if (p.life >= p.maxLife) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * (dtSec * 60);
+      p.y += p.vy * (dtSec * 60);
+      p.vy += 0.14 * (dtSec * 60);
+
+      const alpha = 1 - p.life / p.maxLife;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+}

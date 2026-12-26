@@ -1,0 +1,133 @@
+import type { KeyMode, LayoutMode } from './chart';
+
+export type JudgeGrade = 'P-GREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
+export type ClearRank = 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'F';
+export type GaugeMode = 'bm98-normal' | 'arcade-hard' | 'practice-nofail';
+
+export interface KeyBindings {
+  '5k+s': {
+    scratchAlt: string; // 額外轉盤輔助鍵，例如 KeyZ 或 Tab
+    lanes: [string, string, string, string, string, string]; // [Scratch, K1, K2, K3, K4, K5]
+  };
+  '4k': {
+    lanes: [string, string, string, string]; // [K1, K2, K3, K4]
+  };
+}
+
+export interface PlayerSettings {
+  layoutMode: LayoutMode;
+  keyMode: KeyMode;
+  hiSpeed: number;          // 1.0 ~ 6.0
+  offsetMs: number;         // -200 ~ +200 ms (正值=音符較晚判定/往後移)
+  masterVolume: number;     // 0 ~ 1
+  hitsoundVolume: number;   // 0 ~ 1
+  enableHitsound: boolean;  // 非 BMS 模式下啟用打擊音效
+  videoBrightness: number;  // 0.25 ~ 1.0
+  laneOpacity: number;      // 0.35 ~ 0.95
+  gaugeMode: GaugeMode;
+  showFastSlow: boolean;
+  keyBindings: KeyBindings;
+}
+
+export const DEFAULT_KEY_BINDINGS_FLAT: KeyBindings = {
+  '5k+s': {
+    scratchAlt: 'ShiftLeft',
+    lanes: ['Space', 'KeyS', 'KeyD', 'KeyF', 'KeyJ', 'KeyK'],
+  },
+  '4k': {
+    lanes: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'],
+  },
+};
+
+export const CLASSIC_BM98_KEY_BINDINGS: KeyBindings = {
+  '5k+s': {
+    scratchAlt: 'ShiftLeft',
+    lanes: ['Space', 'KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC'],
+  },
+  '4k': {
+    lanes: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'],
+  },
+};
+
+export const DEFAULT_SETTINGS: PlayerSettings = {
+  layoutMode: 'split-center',
+  keyMode: '5k+s',
+  hiSpeed: 2.4,
+  offsetMs: 0,
+  masterVolume: 0.85,
+  hitsoundVolume: 0.55,
+  enableHitsound: true,
+  videoBrightness: 0.85,
+  laneOpacity: 0.78,
+  gaugeMode: 'bm98-normal',
+  showFastSlow: true,
+  keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
+};
+
+export interface JudgeCounts {
+  'P-GREAT': number;
+  GREAT: number;
+  GOOD: number;
+  BAD: number;
+  POOR: number;
+}
+
+export interface JudgeEvent {
+  grade: JudgeGrade;
+  lane: number;
+  deltaMs: number; // 負數=FAST(太早)，正數=SLOW(太晚)
+  timestampMs: number;
+  isLongEnd?: boolean;
+}
+
+export interface PlayResult {
+  chartId: string;
+  title: string;
+  artist: string;
+  keyMode: KeyMode;
+  difficulty: string;
+  level: number;
+  score: number;         // 最高 1,000,000
+  exScore: number;       // P-GREAT*2 + GREAT*1
+  maxExScore: number;
+  accuracy: number;      // 0 ~ 100%
+  maxCombo: number;
+  totalNotes: number;
+  counts: JudgeCounts;
+  fastCount: number;
+  slowCount: number;
+  avgDeltaMs: number;
+  finalGauge: number;
+  cleared: boolean;
+  fullCombo: boolean;
+  rank: ClearRank;
+  gaugeHistory: { progress: number; value: number }[];
+  playedAt: number;
+}
+
+export interface BestRecord {
+  chartId: string;
+  bestScore: number;
+  bestAccuracy: number;
+  bestRank: ClearRank;
+  maxCombo: number;
+  cleared: boolean;
+  fullCombo: boolean;
+  playCount: number;
+  updatedAt: number;
+}
+
+export function formatKeyCode(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'ShiftLeft') return 'L-SHIFT';
+  if (code === 'ShiftRight') return 'R-SHIFT';
+  if (code === 'Space') return 'SPACE';
+  if (code === 'ControlLeft') return 'L-CTRL';
+  if (code === 'AltLeft') return 'L-ALT';
+  if (code === 'Semicolon') return ';';
+  if (code === 'Comma') return ',';
+  if (code === 'Period') return '.';
+  if (code === 'Slash') return '/';
+  return code.toUpperCase();
+}

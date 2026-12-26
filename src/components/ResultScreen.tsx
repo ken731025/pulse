@@ -1,0 +1,374 @@
+import React from 'react';
+import { Award, Home, RotateCcw, Sparkles } from 'lucide-react';
+import type { BestRecord, PlayResult } from '../types/game';
+
+interface ResultScreenProps {
+  result: PlayResult;
+  bestRecord?: BestRecord | null;
+  onRetry: () => void;
+  onBackToSelect: () => void;
+}
+
+const RANK_STYLE: Record<string, { color: string; glow: string }> = {
+  AAA: { color: '#fef08a', glow: 'rgba(250, 204, 21, 0.7)' },
+  AA: { color: '#38bdf8', glow: 'rgba(56, 189, 248, 0.65)' },
+  A: { color: '#34d399', glow: 'rgba(52, 211, 153, 0.6)' },
+  B: { color: '#a78bfa', glow: 'rgba(167, 139, 250, 0.55)' },
+  C: { color: '#fb923c', glow: 'rgba(251, 146, 60, 0.5)' },
+  D: { color: '#f87171', glow: 'rgba(248, 113, 113, 0.45)' },
+  F: { color: '#94a3b8', glow: 'rgba(148, 163, 184, 0.3)' },
+};
+
+export const ResultScreen: React.FC<ResultScreenProps> = ({
+  result,
+  bestRecord,
+  onRetry,
+  onBackToSelect,
+}) => {
+  const rankMeta = RANK_STYLE[result.rank] ?? RANK_STYLE.F;
+
+  // 建立 Groove Graph 折線路徑
+  const graphW = 460;
+  const graphH = 120;
+  const pts =
+    result.gaugeHistory.length > 1
+      ? result.gaugeHistory
+          .map((p) => {
+            const x = p.progress * graphW;
+            const y = graphH - (p.value / 100) * graphH;
+            return `${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(' ')
+      : `0,${graphH - (result.finalGauge / 100) * graphH} ${graphW},${graphH - (result.finalGauge / 100) * graphH}`;
+
+  const judgeRows = [
+    { label: 'P-GREAT', value: result.counts['P-GREAT'], color: '#fef08a' },
+    { label: 'GREAT', value: result.counts.GREAT, color: '#facc15' },
+    { label: 'GOOD', value: result.counts.GOOD, color: '#38bdf8' },
+    { label: 'BAD', value: result.counts.BAD, color: '#e879f9' },
+    { label: 'POOR', value: result.counts.POOR, color: '#fb7185' },
+  ];
+
+  return (
+    <div
+      className="arcade-bg"
+      style={{
+        width: '100%',
+        height: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 24,
+        overflowY: 'auto',
+      }}
+    >
+      <div
+        className="glass-panel"
+        style={{
+          width: 'min(980px, 100%)',
+          borderRadius: 20,
+          padding: 28,
+          position: 'relative',
+          zIndex: 1,
+        }}
+      >
+        {/* 頂部結果橫幅 */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '1px solid rgba(148,163,184,0.18)',
+            paddingBottom: 18,
+            marginBottom: 22,
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+              <span
+                className="font-display"
+                style={{
+                  fontSize: 13,
+                  padding: '3px 10px',
+                  borderRadius: 99,
+                  background: result.cleared
+                    ? 'rgba(52, 211, 153, 0.2)'
+                    : 'rgba(244, 63, 94, 0.2)',
+                  color: result.cleared ? '#34d399' : '#fb7185',
+                  border: `1px solid ${result.cleared ? '#34d399' : '#fb7185'}`,
+                }}
+              >
+                {result.fullCombo
+                  ? 'FULL COMBO !!'
+                  : result.cleared
+                  ? 'STAGE CLEAR'
+                  : 'STAGE FAILED'}
+              </span>
+              <span className="badge" style={{ background: 'rgba(56,189,248,0.16)', color: '#7dd3fc' }}>
+                {result.keyMode.toUpperCase()} / {result.difficulty} Lv.{result.level}
+              </span>
+            </div>
+            <h1 className="font-display" style={{ margin: 0, fontSize: 28 }}>
+              {result.title}
+            </h1>
+            <div style={{ color: '#94a3b8', fontSize: 14, marginTop: 2 }}>{result.artist}</div>
+          </div>
+
+          {/* 巨大評級字母 */}
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: 11, color: '#94a3b8', letterSpacing: '0.12em' }}>CLEAR RANK</div>
+            <div
+              className="font-display"
+              style={{
+                fontSize: 72,
+                lineHeight: 0.95,
+                fontWeight: 900,
+                color: rankMeta.color,
+                textShadow: `0 0 28px ${rankMeta.glow}`,
+              }}
+            >
+              {result.rank}
+            </div>
+          </div>
+        </div>
+
+        {/* 主統計區域 */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: 24 }}>
+          {/* 左：分數與判定明細 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.75)',
+                  border: '1px solid rgba(56,189,248,0.2)',
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>TOTAL SCORE</div>
+                <div className="font-display" style={{ fontSize: 26, color: '#f8fafc', marginTop: 4 }}>
+                  {result.score.toLocaleString()}
+                </div>
+                {bestRecord && (
+                  <div style={{ fontSize: 11, color: '#38bdf8', marginTop: 2 }}>
+                    BEST: {bestRecord.bestScore.toLocaleString()}
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.75)',
+                  border: '1px solid rgba(250,204,21,0.2)',
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>ACCURACY / MAX COMBO</div>
+                <div className="font-display" style={{ fontSize: 24, color: '#facc15', marginTop: 4 }}>
+                  {result.accuracy.toFixed(2)}%
+                </div>
+                <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
+                  MAX COMBO: <strong>{result.maxCombo}</strong> / {result.totalNotes}
+                </div>
+              </div>
+            </div>
+
+            {/* 判定分佈條 */}
+            <div
+              style={{
+                padding: 16,
+                borderRadius: 12,
+                background: 'rgba(15,23,42,0.75)',
+                border: '1px solid rgba(148,163,184,0.16)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 9,
+              }}
+            >
+              {judgeRows.map((row) => {
+                const ratio = result.totalNotes > 0 ? (row.value / result.totalNotes) * 100 : 0;
+                return (
+                  <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span
+                      className="font-display"
+                      style={{ width: 82, fontSize: 12, color: row.color, fontWeight: 700 }}
+                    >
+                      {row.label}
+                    </span>
+                    <div
+                      style={{
+                        flex: 1,
+                        height: 8,
+                        borderRadius: 99,
+                        background: 'rgba(30,41,59,0.9)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.min(100, ratio)}%`,
+                          height: '100%',
+                          background: row.color,
+                          boxShadow: `0 0 10px ${row.color}`,
+                        }}
+                      />
+                    </div>
+                    <span className="font-display" style={{ width: 46, textAlign: 'right', fontSize: 13 }}>
+                      {row.value}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 右：Groove Gauge 血條走勢圖 & 時序分析 */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div
+              style={{
+                padding: 16,
+                borderRadius: 12,
+                background: 'rgba(15,23,42,0.75)',
+                border: '1px solid rgba(148,163,184,0.16)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                <span className="font-display" style={{ fontSize: 12, color: '#94a3b8' }}>
+                  GROOVE GAUGE TRANSITION
+                </span>
+                <span
+                  className="font-display"
+                  style={{
+                    fontSize: 13,
+                    color: result.finalGauge >= 80 ? '#34d399' : '#fb7185',
+                  }}
+                >
+                  FINAL {result.finalGauge}%
+                </span>
+              </div>
+
+              <svg
+                viewBox={`0 0 ${graphW} ${graphH}`}
+                style={{ width: '100%', height: 135, display: 'block', overflow: 'visible' }}
+              >
+                {/* 80% 過關基準紅線 */}
+                <line
+                  x1={0}
+                  y1={graphH * 0.2}
+                  x2={graphW}
+                  y2={graphH * 0.2}
+                  stroke="#f43f5e"
+                  strokeDasharray="5 4"
+                  strokeWidth={1.5}
+                />
+                <text x={graphW - 62} y={graphH * 0.2 - 4} fill="#fda4af" fontSize={10}>
+                  CLEAR 80%
+                </text>
+
+                {/* 50% 中線 */}
+                <line
+                  x1={0}
+                  y1={graphH * 0.5}
+                  x2={graphW}
+                  y2={graphH * 0.5}
+                  stroke="rgba(148,163,184,0.2)"
+                  strokeWidth={1}
+                />
+
+                <polyline
+                  fill="none"
+                  stroke={result.cleared ? '#22d3ee' : '#fb7185'}
+                  strokeWidth={2.8}
+                  points={pts}
+                  style={{ filter: 'drop-shadow(0 0 6px rgba(34,211,238,0.6))' }}
+                />
+              </svg>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 10,
+              }}
+            >
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.75)',
+                  border: '1px solid rgba(56,189,248,0.2)',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#38bdf8' }}>FAST (太早)</div>
+                <div className="font-display" style={{ fontSize: 20, marginTop: 4 }}>
+                  {result.fastCount}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.75)',
+                  border: '1px solid rgba(244,63,94,0.2)',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#fb7185' }}>SLOW (太晚)</div>
+                <div className="font-display" style={{ fontSize: 20, marginTop: 4 }}>
+                  {result.slowCount}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.75)',
+                  border: '1px solid rgba(148,163,184,0.2)',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>EX SCORE</div>
+                <div className="font-display" style={{ fontSize: 18, marginTop: 4, color: '#fde047' }}>
+                  {result.exScore} / {result.maxExScore}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
+              {result.cleared ? <Sparkles size={14} color="#34d399" /> : <Award size={14} color="#fb7185" />}
+              平均時序偏移：{result.avgDeltaMs >= 0 ? `+${result.avgDeltaMs}` : result.avgDeltaMs} ms（若持續偏早/偏晚可至設定調整 Audio Offset）
+            </div>
+          </div>
+        </div>
+
+        {/* 底部操作按鈕 */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: 12,
+            marginTop: 24,
+            paddingTop: 18,
+            borderTop: '1px solid rgba(148,163,184,0.16)',
+          }}
+        >
+          <button className="neon-btn neon-btn-ghost" onClick={onBackToSelect}>
+            <Home size={16} /> 返回選歌大廳
+          </button>
+          <button className="neon-btn neon-btn-primary" onClick={onRetry}>
+            <RotateCcw size={16} /> 再挑戰一次
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,394 @@
+import type { ChartNote, PulseChart } from '../types/chart';
+import type {
+  ClearRank,
+  GaugeMode,
+  JudgeCounts,
+  JudgeEvent,
+  JudgeGrade,
+  PlayResult,
+} from '../types/game';
+
+export const JUDGE_WINDOWS_MS = {
+  PGREAT: 22,
+  GREAT: 45,
+  GOOD: 90,
+  BAD: 135,
+  MISS: 150,
+} as const;
+
+export type NoteRuntimeState = 'pending' | 'holding' | 'hit' | 'missed';
+
+export interface RuntimeNote extends ChartNote {
+  state: NoteRuntimeState;
+  holdStartMs?: number;
+}
+
+export interface LanePressOutcome {
+  judged?: JudgeEvent;
+  keysoundId?: string;
+}
+
+export class GameEngine {
+  public readonly chart: PulseChart;
+  public readonly gaugeMode: GaugeMode;
+  public readonly notes: RuntimeNote[];
+
+  public score = 0;
+  public exScore = 0;
+  public combo = 0;
+  public maxCombo = 0;
+  public gauge: number;
+  public failedOut = false;
+
+  public counts: JudgeCounts = {
+    'P-GREAT': 0,
+    GREAT: 0,
+    GOOD: 0,
+    BAD: 0,
+    POOR: 0,
+  };
+
+  public fastCount = 0;
+  public slowCount = 0;
+  private deltaSum = 0;
+  private deltaSamples = 0;
+
+  public lastJudge: JudgeEvent | null = null;
+  public lanePressed: boolean[];
+  public laneFlashTime: number[];
+  public scratchAngle = 0;
+  public scratchVelocity = 0.015;
+
+  public gaugeHistory: { progress: number; value: number }[] = [];
+  private lastSampledBucket = -1;
+  private readonly totalJudgeUnits: number;
+
+  constructor(chart: PulseChart, gaugeMode: GaugeMode = 'bm98-normal') {
+    this.chart = chart;
+    this.gaugeMode = gaugeMode;
+    this.notes = chart.notes
+      .map((n) => ({ ...n, state: 'pending' as NoteRuntimeState }))
+      .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+
+    const laneCount = chart.keyMode === '5k+s' ? 6 : 4;
+    this.lanePressed = new Array(laneCount).fill(false);
+    this.laneFlashTime = new Array(laneCount).fill(-9999);
+
+    this.gauge = gaugeMode === 'arcade-hard' ? 100 : gaugeMode === 'practice-nofail' ? 50 : 20;
+
+    // 計算總判定單位（單鍵 = 1、長押起點+終點 = 2）
+    let units = 0;
+    for (const n of this.notes) {
+      units += n.endTimeMs && n.endTimeMs > n.timeMs ? 2 : 1;
+    }
+    this.totalJudgeUnits = Math.max(1, units);
+    this.gaugeHistory.push({ progress: 0, value: this.gauge });
+  }
+
+  public static classifyDelta(absDeltaMs: number): JudgeGrade | null {
+    if (absDeltaMs <= JUDGE_WINDOWS_MS.PGREAT) return 'P-GREAT';
+    if (absDeltaMs <= JUDGE_WINDOWS_MS.GREAT) return 'GREAT';
+    if (absDeltaMs <= JUDGE_WINDOWS_MS.GOOD) return 'GOOD';
+    if (absDeltaMs <= JUDGE_WINDOWS_MS.BAD) return 'BAD';
+    return null;
+  }
+
+  public handleLaneDown(lane: number, songTimeMs: number, visualNowMs: number): LanePressOutcome {
+    if (lane < 0 || lane >= this.lanePressed.length) return {};
+    this.lanePressed[lane] = true;
+    this.laneFlashTime[lane] = visualNowMs;
+
+    if (this.chart.keyMode === '5k+s' && lane === 0) {
+      this.scratchVelocity = 0.24;
+    }
+
+    // 尋找此軌最接近且在判定窗內的 pending 音符
+    let target: RuntimeNote | null = null;
+    let bestAbs = Infinity;
+    let nearestKeysound: string | undefined;
+    let nearestKsDist = Infinity;
+
+    for (const note of this.notes) {
+      if (note.lane !== lane) continue;
+
+      if (note.keysoundId) {
+        const ksDist = Math.abs(note.timeMs - songTimeMs);
+        if (ksDist < nearestKsDist) {
+          nearestKsDist = ksDist;
+          nearestKeysound = note.keysoundId;
+        }
+      }
+
+      if (note.state !== 'pending') continue;
+      const diff = songTimeMs - note.timeMs; // 負=太早(FAST), 正=太晚(SLOW)
+      const absDiff = Math.abs(diff);
+
+      if (absDiff <= JUDGE_WINDOWS_MS.BAD && absDiff < bestAbs) {
+        bestAbs = absDiff;
+        target = note;
+      }
+      // 因為已按時間排序，超過視窗即可提前跳出
+      if (note.timeMs - songTimeMs > JUDGE_WINDOWS_MS.BAD + 40) {
+        break;
+      }
+    }
+
+    if (!target) {
+      return { keysoundId: nearestKeysound };
+    }
+
+    const deltaMs = songTimeMs - target.timeMs;
+    const grade = GameEngine.classifyDelta(Math.abs(deltaMs)) ?? 'BAD';
+
+    if (target.endTimeMs && target.endTimeMs > target.timeMs) {
+      if (grade === 'BAD') {
+        target.state = 'missed';
+        this.applyJudge(grade, lane, deltaMs, visualNowMs, false);
+        // 長押起點失敗同時計一次尾端漏判
+        this.applyJudge('POOR', lane, deltaMs, visualNowMs, true);
+      } else {
+        target.state = 'holding';
+        target.holdStartMs = songTimeMs;
+        this.applyJudge(grade, lane, deltaMs, visualNowMs, false);
+      }
+    } else {
+      target.state = 'hit';
+      this.applyJudge(grade, lane, deltaMs, visualNowMs, false);
+    }
+
+    return {
+      judged: this.lastJudge ?? undefined,
+      keysoundId: target.keysoundId ?? nearestKeysound,
+    };
+  }
+
+  public handleLaneUp(lane: number, songTimeMs: number, visualNowMs: number): JudgeEvent | null {
+    if (lane < 0 || lane >= this.lanePressed.length) return null;
+    this.lanePressed[lane] = false;
+
+    for (const note of this.notes) {
+      if (note.lane !== lane || note.state !== 'holding' || !note.endTimeMs) continue;
+      const deltaMs = songTimeMs - note.endTimeMs;
+      const absDelta = Math.abs(deltaMs);
+
+      if (absDelta <= JUDGE_WINDOWS_MS.GOOD) {
+        note.state = 'hit';
+        const grade: JudgeGrade =
+          absDelta <= JUDGE_WINDOWS_MS.GREAT ? 'P-GREAT' : 'GREAT';
+        this.applyJudge(grade, lane, deltaMs, visualNowMs, true);
+        return this.lastJudge;
+      } else if (deltaMs < -JUDGE_WINDOWS_MS.GOOD) {
+        // 太早鬆開長押
+        note.state = 'missed';
+        this.applyJudge('BAD', lane, deltaMs, visualNowMs, true);
+        return this.lastJudge;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 每幀呼叫：更新漏判音符、長押自然完成、轉盤減速動畫與血條歷程採樣
+   */
+  public update(songTimeMs: number, visualNowMs: number, dtSec: number): void {
+    // 轉盤慣性旋轉動畫
+    this.scratchAngle += this.scratchVelocity * (dtSec * 60);
+    this.scratchVelocity = Math.max(0.014, this.scratchVelocity * Math.pow(0.88, dtSec * 60));
+
+    for (const note of this.notes) {
+      if (note.state === 'pending') {
+        if (songTimeMs - note.timeMs > JUDGE_WINDOWS_MS.MISS) {
+          note.state = 'missed';
+          this.applyJudge('POOR', note.lane, JUDGE_WINDOWS_MS.MISS, visualNowMs, false);
+          if (note.endTimeMs && note.endTimeMs > note.timeMs) {
+            this.applyJudge('POOR', note.lane, JUDGE_WINDOWS_MS.MISS, visualNowMs, true);
+          }
+        }
+      } else if (note.state === 'holding' && note.endTimeMs) {
+        // 長押按住超過尾端時間自動完美收尾
+        if (songTimeMs >= note.endTimeMs) {
+          note.state = 'hit';
+          this.applyJudge('P-GREAT', note.lane, 0, visualNowMs, true);
+        }
+      }
+
+      if (note.timeMs - songTimeMs > 600) {
+        break;
+      }
+    }
+
+    // 記錄血條曲線（共 50 個點）
+    if (this.chart.durationMs > 0 && songTimeMs >= 0) {
+      const progress = Math.min(1, songTimeMs / this.chart.durationMs);
+      const bucket = Math.floor(progress * 50);
+      if (bucket > this.lastSampledBucket) {
+        this.lastSampledBucket = bucket;
+        this.gaugeHistory.push({ progress, value: Math.round(this.gauge * 10) / 10 });
+      }
+    }
+  }
+
+  private applyJudge(
+    grade: JudgeGrade,
+    lane: number,
+    deltaMs: number,
+    visualNowMs: number,
+    isLongEnd: boolean
+  ): void {
+    this.counts[grade]++;
+
+    if (grade !== 'POOR') {
+      this.deltaSum += deltaMs;
+      this.deltaSamples++;
+      if (grade !== 'P-GREAT') {
+        if (deltaMs < 0) this.fastCount++;
+        else if (deltaMs > 0) this.slowCount++;
+      }
+    }
+
+    // Combo 與 EX Score
+    if (grade === 'P-GREAT') {
+      this.combo++;
+      this.exScore += 2;
+    } else if (grade === 'GREAT') {
+      this.combo++;
+      this.exScore += 1;
+    } else if (grade === 'GOOD') {
+      this.combo++;
+    } else {
+      this.combo = 0;
+    }
+
+    if (this.combo > this.maxCombo) {
+      this.maxCombo = this.combo;
+    }
+
+    // 1,000,000 分制精確計算
+    const weightedHits =
+      this.counts['P-GREAT'] * 1.0 +
+      this.counts.GREAT * 0.8 +
+      this.counts.GOOD * 0.5;
+    this.score = Math.round((weightedHits / this.totalJudgeUnits) * 1_000_000);
+
+    // Groove Gauge 血條增減
+    this.updateGauge(grade);
+
+    this.lastJudge = {
+      grade,
+      lane,
+      deltaMs,
+      timestampMs: visualNowMs,
+      isLongEnd,
+    };
+  }
+
+  private updateGauge(grade: JudgeGrade): void {
+    // 動態縮放讓曲目音符多寡都能合理充血至 80% 以上
+    const densityScale = Math.max(0.45, Math.min(1.6, 180 / this.totalJudgeUnits));
+
+    if (this.gaugeMode === 'bm98-normal') {
+      const deltaMap: Record<JudgeGrade, number> = {
+        'P-GREAT': 1.55 * densityScale,
+        GREAT: 1.1 * densityScale,
+        GOOD: 0.4 * densityScale,
+        BAD: -4.0,
+        POOR: -6.0,
+      };
+      this.gauge = Math.max(2, Math.min(100, this.gauge + deltaMap[grade]));
+    } else if (this.gaugeMode === 'arcade-hard') {
+      const deltaMap: Record<JudgeGrade, number> = {
+        'P-GREAT': 0.45,
+        GREAT: 0.25,
+        GOOD: 0,
+        BAD: -6.5,
+        POOR: -10.0,
+      };
+      this.gauge = Math.max(0, Math.min(100, this.gauge + deltaMap[grade]));
+      if (this.gauge <= 0) {
+        this.failedOut = true;
+      }
+    } else {
+      const deltaMap: Record<JudgeGrade, number> = {
+        'P-GREAT': 1.2 * densityScale,
+        GREAT: 0.8 * densityScale,
+        GOOD: 0.3 * densityScale,
+        BAD: -1.5,
+        POOR: -2.0,
+      };
+      this.gauge = Math.max(10, Math.min(100, this.gauge + deltaMap[grade]));
+    }
+  }
+
+  public getAccuracy(): number {
+    const judgedTotal =
+      this.counts['P-GREAT'] +
+      this.counts.GREAT +
+      this.counts.GOOD +
+      this.counts.BAD +
+      this.counts.POOR;
+    if (judgedTotal === 0) return 100;
+    const weighted =
+      this.counts['P-GREAT'] * 1.0 +
+      this.counts.GREAT * 0.8 +
+      this.counts.GOOD * 0.5;
+    return Math.round((weighted / judgedTotal) * 10000) / 100;
+  }
+
+  public static computeRank(accuracy: number): ClearRank {
+    if (accuracy >= 95) return 'AAA';
+    if (accuracy >= 88.89) return 'AA';
+    if (accuracy >= 77.78) return 'A';
+    if (accuracy >= 66.67) return 'B';
+    if (accuracy >= 55.56) return 'C';
+    if (accuracy >= 44.44) return 'D';
+    return 'F';
+  }
+
+  public buildResult(): PlayResult {
+    const maxExScore = this.totalJudgeUnits * 2;
+    const finalAcc =
+      Math.round(
+        (((this.counts['P-GREAT'] + this.counts.GREAT * 0.8 + this.counts.GOOD * 0.5) /
+          this.totalJudgeUnits) *
+          100) *
+          100
+      ) / 100;
+
+    const rank = GameEngine.computeRank(finalAcc);
+    const cleared =
+      this.gaugeMode === 'bm98-normal'
+        ? this.gauge >= 80
+        : this.gaugeMode === 'arcade-hard'
+        ? !this.failedOut && this.gauge > 0
+        : finalAcc >= 50;
+
+    const fullCombo =
+      this.counts.BAD === 0 && this.counts.POOR === 0 && this.maxCombo >= this.totalJudgeUnits;
+
+    return {
+      chartId: this.chart.id,
+      title: this.chart.title,
+      artist: this.chart.artist,
+      keyMode: this.chart.keyMode,
+      difficulty: this.chart.difficulty,
+      level: this.chart.level,
+      score: this.score,
+      exScore: this.exScore,
+      maxExScore,
+      accuracy: finalAcc,
+      maxCombo: this.maxCombo,
+      totalNotes: this.totalJudgeUnits,
+      counts: { ...this.counts },
+      fastCount: this.fastCount,
+      slowCount: this.slowCount,
+      avgDeltaMs:
+        this.deltaSamples > 0 ? Math.round((this.deltaSum / this.deltaSamples) * 10) / 10 : 0,
+      finalGauge: Math.round(this.gauge * 10) / 10,
+      cleared,
+      fullCombo,
+      rank,
+      gaugeHistory: this.gaugeHistory,
+      playedAt: Date.now(),
+    };
+  }
+}
