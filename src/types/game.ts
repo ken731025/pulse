@@ -142,6 +142,8 @@ export interface PlayResult {
   fastCount: number;
   slowCount: number;
   avgDeltaMs: number;
+  deltaStdDevMs?: number;
+  hitDeltas?: number[];
   finalGauge: number;
   gaugeMode: GaugeMode;
   failedOut: boolean;

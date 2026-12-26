@@ -2407,6 +2407,47 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                <span>🎧 耳機 / 音畫延遲補償 (Audio Offset)</span>
+                <strong className="font-display" style={{ color: '#facc15' }}>
+                  {settings.offsetMs >= 0 ? `+${settings.offsetMs}` : settings.offsetMs} ms
+                </strong>
+              </div>
+              <input
+                type="range"
+                className="slider-neon"
+                min={-300}
+                max={500}
+                step={2}
+                value={settings.offsetMs}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, offsetMs: parseInt(e.target.value, 10) })
+                }
+              />
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                {[-25, -5, 0, 5, 25].map((delta) => (
+                  <button
+                    key={delta}
+                    className="neon-btn neon-btn-ghost"
+                    style={{ flex: 1, padding: '4px 0', fontSize: 11, justifyContent: 'center' }}
+                    onClick={() => {
+                      const next =
+                        delta === 0
+                          ? 0
+                          : Math.max(-300, Math.min(500, settings.offsetMs + delta));
+                      onUpdateSettings({ ...settings, offsetMs: next });
+                    }}
+                  >
+                    {delta === 0 ? '歸零' : delta > 0 ? `+${delta}` : `${delta}`}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 4 }}>
+                戴藍牙耳機一直出現 SLOW 請往 +ms 調；一直出現 FAST 請往 -ms 調
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
                 <span>影片亮度</span>
                 <span>{Math.round(settings.videoBrightness * 100)}%</span>
               </div>

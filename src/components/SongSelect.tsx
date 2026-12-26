@@ -8,6 +8,7 @@ import {
   Flame,
   FolderOpen,
   Ghost,
+  Headphones,
   Music2,
   PanelLeft,
   Play,
@@ -54,6 +55,7 @@ interface SongSelectProps {
   onOpenEditor: (chart: PulseChart) => void;
   onAddCharts: (newCharts: PulseChart[]) => void;
   onOpenSettings: () => void;
+  onOpenOffsetCalibrator?: () => void;
   activeGhost?: GhostChallengePayload | null;
   onAcceptGhost?: (ghost: GhostChallengePayload) => void;
   onDismissGhost?: () => void;
@@ -72,6 +74,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
   onOpenEditor,
   onAddCharts,
   onOpenSettings,
+  onOpenOffsetCalibrator,
   activeGhost,
   onAcceptGhost,
   onDismissGhost,
@@ -316,6 +319,25 @@ export const SongSelect: React.FC<SongSelectProps> = ({
             onClick={() => folderInputRef.current?.click()}
           >
             <FolderOpen size={15} /> 載入 BMS 曲包資料夾
+          </button>
+          <button
+            className="neon-btn neon-btn-ghost"
+            style={{
+              padding: '8px 14px',
+              fontSize: 13,
+              borderColor:
+                settings.offsetMs !== 0
+                  ? 'rgba(250, 204, 21, 0.55)'
+                  : 'rgba(56, 189, 248, 0.45)',
+              color: settings.offsetMs !== 0 ? '#fde047' : '#bae6fd',
+            }}
+            onClick={() => onOpenOffsetCalibrator?.()}
+            title="藍牙耳機延遲校正 & 測試是耳機慢半拍還是自己甩 beat"
+          >
+            <Headphones size={15} color={settings.offsetMs !== 0 ? '#facc15' : '#38bdf8'} />
+            {settings.offsetMs !== 0
+              ? ` 延遲 ${settings.offsetMs > 0 ? `+${settings.offsetMs}` : settings.offsetMs}ms`
+              : ' 藍牙 / 延遲校正'}
           </button>
           <button
             className="neon-btn"

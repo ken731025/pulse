@@ -5,6 +5,7 @@ import { getBuiltinDemoCharts } from './audio/SynthDemoTracks';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
 import { ChartEditor } from './components/ChartEditor';
 import { GameplayScreen } from './components/GameplayScreen';
+import { OffsetCalibratorModal } from './components/OffsetCalibratorModal';
 import { ResultScreen } from './components/ResultScreen';
 import { SettingsModal } from './components/SettingsModal';
 import { SongSelect, type MysteryDisplayInfo } from './components/SongSelect';
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
   const [records, setRecords] = useState<Record<string, BestRecord>>({});
   const [settings, setSettings] = useState<PlayerSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [calibratorOpen, setCalibratorOpen] = useState(false);
 
   const [activeChart, setActiveChart] = useState<PulseChart | null>(null);
   const [playStartMs, setPlayStartMs] = useState(0);
@@ -290,6 +292,7 @@ export const App: React.FC = () => {
           }}
           onAddCharts={handleAddCharts}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenOffsetCalibrator={() => setCalibratorOpen(true)}
           activeGhost={activeGhost}
           onAcceptGhost={handleAcceptGhost}
           onDismissGhost={() => setActiveGhost(null)}
@@ -316,6 +319,11 @@ export const App: React.FC = () => {
           result={lastResult}
           bestRecord={records[lastResult.chartId]}
           playerName={settings.playerName}
+          currentOffsetMs={settings.offsetMs}
+          onApplyOffsetMs={(nextOffset) =>
+            handleUpdateSettings({ ...settings, offsetMs: nextOffset })
+          }
+          onOpenOffsetCalibrator={() => setCalibratorOpen(true)}
           onUpdatePlayerName={(name) =>
             handleUpdateSettings({ ...settings, playerName: name })
           }
@@ -483,7 +491,19 @@ export const App: React.FC = () => {
         <SettingsModal
           settings={settings}
           onChange={handleUpdateSettings}
+          onOpenOffsetCalibrator={() => {
+            setSettingsOpen(false);
+            setCalibratorOpen(true);
+          }}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {calibratorOpen && (
+        <OffsetCalibratorModal
+          settings={settings}
+          onChange={handleUpdateSettings}
+          onClose={() => setCalibratorOpen(false)}
         />
       )}
     </div>

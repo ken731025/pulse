@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, RotateCcw, Sliders, Smartphone, Sparkles, User, Volume2, X } from 'lucide-react';
-import { sharedAudioEngine } from '../audio/AudioEngine';
+import React, { useEffect, useState } from 'react';
+import { Headphones, Keyboard, RotateCcw, Sliders, Smartphone, Sparkles, User, Volume2, X } from 'lucide-react';
+import { OFFSET_MAX_MS, OFFSET_MIN_MS } from '../engine/OffsetDiagnostics';
 import { TurntableController, type GyroPermissionStatus } from '../input/TurntableController';
 import {
   CLASSIC_BM98_KEY_BINDINGS,
@@ -19,12 +19,14 @@ import {
 interface SettingsModalProps {
   settings: PlayerSettings;
   onChange: (next: PlayerSettings) => void;
+  onOpenOffsetCalibrator?: () => void;
   onClose: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChange,
+  onOpenOffsetCalibrator,
   onClose,
 }) => {
   const [capturingTarget, setCapturingTarget] = useState<
@@ -33,12 +35,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     | null
   >(null);
 
-  // 延遲校正小工具 (Offset Wizard)
-  const [calibrating, setCalibrating] = useState(false);
-  const [calibDeltas, setCalibDeltas] = useState<number[]>([]);
   const [gyroStatus, setGyroStatus] = useState<GyroPermissionStatus | null>(null);
-  const lastBeatRef = useRef<number>(0);
-  const beatTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!capturingTarget) return;
@@ -65,43 +62,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [capturingTarget, settings, onChange]);
-
-  // 節拍器校正計時器 (120 BPM = 每 500ms 一拍)
-  useEffect(() => {
-    if (!calibrating) {
-      if (beatTimerRef.current) window.clearInterval(beatTimerRef.current);
-      return;
-    }
-    sharedAudioEngine.ensureContext();
-    let count = 0;
-    const tick = () => {
-      lastBeatRef.current = performance.now();
-      sharedAudioEngine.playMetronomeTick(count % 4 === 0);
-      count++;
-    };
-    tick();
-    beatTimerRef.current = window.setInterval(tick, 500);
-
-    const onTap = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat) {
-        e.preventDefault();
-        const now = performance.now();
-        let diff = now - lastBeatRef.current;
-        if (diff > 250) diff -= 500; // 靠向下一拍代表按早了（負值）
-        setCalibDeltas((prev) => [...prev.slice(-11), Math.round(diff)]);
-      }
-    };
-    window.addEventListener('keydown', onTap);
-    return () => {
-      if (beatTimerRef.current) window.clearInterval(beatTimerRef.current);
-      window.removeEventListener('keydown', onTap);
-    };
-  }, [calibrating]);
-
-  const avgCalibOffset =
-    calibDeltas.length > 0
-      ? Math.round(calibDeltas.reduce((a, b) => a + b, 0) / calibDeltas.length)
-      : null;
 
   const update = <K extends keyof PlayerSettings>(key: K, value: PlayerSettings[K]) => {
     onChange({ ...settings, [key]: value });
@@ -206,7 +166,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
-                <span>音畫延遲微調 (Audio Offset)</span>
+                <span>耳機 / 音畫延遲補償 (Audio Offset)</span>
                 <strong className="font-display" style={{ color: '#facc15' }}>
                   {settings.offsetMs >= 0 ? `+${settings.offsetMs}` : settings.offsetMs} ms
                 </strong>
@@ -214,40 +174,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <input
                 type="range"
                 className="slider-neon"
-                min={-200}
-                max={200}
+                min={OFFSET_MIN_MS}
+                max={OFFSET_MAX_MS}
                 step={2}
                 value={settings.offsetMs}
                 onChange={(e) => update('offsetMs', parseInt(e.target.value, 10))}
               />
               <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  className={`neon-btn ${calibrating ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
-                  style={{ padding: '6px 12px', fontSize: 12 }}
-                  onClick={() => {
-                    setCalibDeltas([]);
-                    setCalibrating((v) => !v);
-                  }}
-                >
-                  {calibrating ? '停止節拍器校正' : '啟動節拍器延遲校正'}
-                </button>
-                {calibrating && (
-                  <span style={{ fontSize: 12, color: '#94a3b8' }}>
-                    聽滴答聲按 <strong style={{ color: '#fff' }}>SPACE</strong>（已測 {calibDeltas.length} 下）
-                  </span>
-                )}
-                {avgCalibOffset !== null && (
+                {onOpenOffsetCalibrator && (
                   <button
-                    className="neon-btn"
-                    style={{ padding: '5px 10px', fontSize: 12 }}
-                    onClick={() => {
-                      update('offsetMs', Math.max(-200, Math.min(200, avgCalibOffset)));
-                      setCalibrating(false);
-                    }}
+                    className="neon-btn neon-btn-primary"
+                    style={{ padding: '6px 12px', fontSize: 12 }}
+                    onClick={onOpenOffsetCalibrator}
                   >
-                    套用建議值 ({avgCalibOffset}ms)
+                    <Headphones size={14} /> 開啟藍牙 / 延遲校正實驗室
                   </button>
                 )}
+                {settings.offsetMs !== 0 && (
+                  <button
+                    className="neon-btn neon-btn-ghost"
+                    style={{ padding: '5px 10px', fontSize: 12 }}
+                    onClick={() => update('offsetMs', 0)}
+                  >
+                    歸零 (0ms)
+                  </button>
+                )}
+              </div>
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                支援 -300 ~ +500ms（AirPods / 藍牙耳機常見 +150 ~ +300ms）
               </div>
             </div>
 

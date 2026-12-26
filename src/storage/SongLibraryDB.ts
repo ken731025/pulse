@@ -1,4 +1,5 @@
 import type { StoredCustomChart } from '../types/chart';
+import { clampOffsetMs } from '../engine/OffsetDiagnostics';
 import {
   DEFAULT_SETTINGS,
   type BestRecord,
@@ -94,6 +95,9 @@ export function loadSettings(): PlayerSettings {
     const merged: PlayerSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      offsetMs: clampOffsetMs(
+        typeof parsed.offsetMs === 'number' ? parsed.offsetMs : DEFAULT_SETTINGS.offsetMs
+      ),
       gaugeMode: normalizedGaugeMode,
       trackStyle: normalizedTrackStyle,
       scratchSide: normalizedScratchSide,

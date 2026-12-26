@@ -1,21 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Award,
+  Activity,
   Check,
   Copy,
   Download,
   Ghost,
+  Headphones,
   Home,
   Image as ImageIcon,
   Link2,
   Printer,
   RotateCcw,
   Share2,
-  Sparkles,
   Trophy,
   Users,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
+import { analyzeTimingDeltas } from '../engine/OffsetDiagnostics';
 import {
   copyReceiptToClipboard,
   generateReceiptDataUrl,
@@ -30,6 +31,9 @@ interface ResultScreenProps {
   result: PlayResult;
   bestRecord?: BestRecord | null;
   playerName?: string;
+  currentOffsetMs?: number;
+  onApplyOffsetMs?: (nextOffsetMs: number) => void;
+  onOpenOffsetCalibrator?: () => void;
   onUpdatePlayerName?: (name: string) => void;
   activeGhost?: GhostChallengePayload | null;
   onRetry: () => void;
@@ -57,6 +61,9 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   result,
   bestRecord,
   playerName = 'PLAYER',
+  currentOffsetMs = 0,
+  onApplyOffsetMs,
+  onOpenOffsetCalibrator,
   onUpdatePlayerName,
   activeGhost,
   onRetry,
@@ -64,6 +71,26 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 }) => {
   const rankMeta = RANK_STYLE[result.rank] ?? RANK_STYLE.F;
   const roast = useMemo(() => getRoastTitle(result), [result]);
+  // 鎖定進入結算時的原始 Offset，避免套用建議值後重複疊加計算
+  const [playedOffsetMs] = useState<number>(currentOffsetMs);
+  const [appliedOffsetMs, setAppliedOffsetMs] = useState<number | null>(null);
+
+  const timingDiag = useMemo(
+    () => analyzeTimingDeltas(result.hitDeltas ?? [], playedOffsetMs, 8),
+    [result.hitDeltas, playedOffsetMs]
+  );
+
+  // 散佈尺取樣最多 220 個點，保持畫面俐落清晰
+  const scatterDots = useMemo(() => {
+    const raw = result.hitDeltas ?? [];
+    if (raw.length <= 220) return raw;
+    const step = raw.length / 220;
+    const sampled: number[] = [];
+    for (let i = 0; i < 220; i++) {
+      sampled.push(raw[Math.floor(i * step)]);
+    }
+    return sampled;
+  }, [result.hitDeltas]);
 
   const [receiptName, setReceiptName] = useState(playerName || 'PLAYER');
   const [tauntText, setTauntText] = useState(
@@ -700,9 +727,120 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               </div>
             </div>
 
-            <div style={{ fontSize: 12, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
-              {result.cleared ? <Sparkles size={14} color="#34d399" /> : <Award size={14} color="#fb7185" />}
-              平均時序偏移：{result.avgDeltaMs >= 0 ? `+${result.avgDeltaMs}` : result.avgDeltaMs} ms（若持續偏早/偏晚可至設定調整 Audio Offset）
+            {/* 🎧 節奏體檢：耳機慢半拍 vs 自己甩 Beat 診斷卡片 */}
+            <div
+              style={{
+                padding: 14,
+                borderRadius: 14,
+                background: 'rgba(15, 23, 42, 0.86)',
+                border: `1.5px solid ${timingDiag.accentColor}55`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <span
+                  className="badge"
+                  style={{
+                    background: `${timingDiag.accentColor}24`,
+                    color: timingDiag.accentColor,
+                    fontSize: 11,
+                  }}
+                >
+                  <Activity size={12} /> {timingDiag.badgeText}
+                </span>
+                <span style={{ fontSize: 11.5, color: '#cbd5e1' }}>
+                  平均 <strong style={{ color: '#facc15' }}>{result.avgDeltaMs >= 0 ? `+${result.avgDeltaMs}` : result.avgDeltaMs}ms</strong>
+                  {typeof result.deltaStdDevMs === 'number' && (result.hitDeltas?.length ?? 0) > 0 && (
+                    <>
+                      {' '}• 穩定度 <strong style={{ color: result.deltaStdDevMs <= 38 ? '#34d399' : '#fb7185' }}>±{result.deltaStdDevMs}ms</strong>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div style={{ fontSize: 13.5, fontWeight: 800, color: '#f8fafc', lineHeight: 1.4 }}>
+                {timingDiag.headline}
+              </div>
+
+              {/* SVG 命中偏移散佈尺 (-165ms FAST ← 0 → +165ms SLOW) */}
+              {scatterDots.length > 0 && (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>
+                    <span>FAST -165ms</span>
+                    <span style={{ color: '#34d399' }}>PERFECT ±35ms</span>
+                    <span>SLOW +165ms</span>
+                  </div>
+                  <svg
+                    viewBox="0 0 330 28"
+                    style={{
+                      width: '100%',
+                      height: 28,
+                      display: 'block',
+                      borderRadius: 8,
+                      background: 'rgba(2, 6, 23, 0.92)',
+                      border: '1px solid rgba(148,163,184,0.2)',
+                    }}
+                  >
+                    {/* ±35ms PERFECT 綠色區域 */}
+                    <rect x={130} y={0} width={70} height={28} fill="rgba(52, 211, 153, 0.16)" />
+                    {/* 0ms 中線 */}
+                    <line x1={165} y1={0} x2={165} y2={28} stroke="#34d399" strokeWidth={1.5} />
+                    {/* 所有命中散佈點 */}
+                    {scatterDots.map((d, idx) => {
+                      const cx = Math.max(4, Math.min(326, 165 + d));
+                      const cy = 6 + (idx % 5) * 4;
+                      const fill =
+                        Math.abs(d) <= 35 ? '#34d399' : d > 0 ? '#fb7185' : '#38bdf8';
+                      return <circle key={idx} cx={cx} cy={cy} r={2.2} fill={fill} opacity={0.78} />;
+                    })}
+                    {/* 平均偏移黃色指針 */}
+                    {timingDiag.verdict !== 'insufficient' && (
+                      <line
+                        x1={Math.max(4, Math.min(326, 165 + timingDiag.meanMs))}
+                        y1={1}
+                        x2={Math.max(4, Math.min(326, 165 + timingDiag.meanMs))}
+                        y2={27}
+                        stroke="#facc15"
+                        strokeWidth={2.5}
+                      />
+                    )}
+                  </svg>
+                </div>
+              )}
+
+              <div style={{ fontSize: 11.5, color: '#94a3b8', lineHeight: 1.45 }}>
+                {timingDiag.detail}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {timingDiag.canAutoApply && onApplyOffsetMs && (
+                  <button
+                    className={`neon-btn ${appliedOffsetMs !== null ? '' : 'neon-btn-primary'}`}
+                    style={{ padding: '6px 12px', fontSize: 12 }}
+                    disabled={appliedOffsetMs === timingDiag.suggestedOffsetMs}
+                    onClick={() => {
+                      onApplyOffsetMs(timingDiag.suggestedOffsetMs);
+                      setAppliedOffsetMs(timingDiag.suggestedOffsetMs);
+                    }}
+                  >
+                    <Check size={14} />
+                    {appliedOffsetMs === timingDiag.suggestedOffsetMs
+                      ? `已套用 ${timingDiag.suggestedOffsetMs >= 0 ? `+${timingDiag.suggestedOffsetMs}` : timingDiag.suggestedOffsetMs}ms（重玩即生效）`
+                      : `一鍵補償 Offset（${playedOffsetMs >= 0 ? `+${playedOffsetMs}` : playedOffsetMs} → ${timingDiag.suggestedOffsetMs >= 0 ? `+${timingDiag.suggestedOffsetMs}` : timingDiag.suggestedOffsetMs}ms）`}
+                  </button>
+                )}
+                {onOpenOffsetCalibrator && (
+                  <button
+                    className="neon-btn neon-btn-ghost"
+                    style={{ padding: '6px 11px', fontSize: 12 }}
+                    onClick={onOpenOffsetCalibrator}
+                  >
+                    <Headphones size={13} /> 藍牙校正實驗室
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

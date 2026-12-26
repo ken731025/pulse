@@ -1,4 +1,5 @@
 import type { ChartNote, PulseChart } from '../types/chart';
+import { computeRobustTimingStats } from './OffsetDiagnostics';
 import type {
   ClearRank,
   FailReason,
@@ -81,6 +82,7 @@ export class GameEngine {
   public slowCount = 0;
   private deltaSum = 0;
   private deltaSamples = 0;
+  private hitDeltas: number[] = [];
   private weightedScoreUnits = 0;
   private hasNonUnitMultiplier = false;
 
@@ -331,6 +333,9 @@ export class GameEngine {
     if (grade !== 'POOR') {
       this.deltaSum += deltaMs;
       this.deltaSamples++;
+      if (!isLongEnd) {
+        this.hitDeltas.push(Math.round(deltaMs));
+      }
       if (grade !== 'P-GREAT') {
         if (deltaMs < 0) this.fastCount++;
         else if (deltaMs > 0) this.slowCount++;
@@ -517,6 +522,9 @@ export class GameEngine {
       slowCount: this.slowCount,
       avgDeltaMs:
         this.deltaSamples > 0 ? Math.round((this.deltaSum / this.deltaSamples) * 10) / 10 : 0,
+      deltaStdDevMs:
+        this.hitDeltas.length > 0 ? computeRobustTimingStats(this.hitDeltas).stdDevMs : 0,
+      hitDeltas: [...this.hitDeltas],
       finalGauge: Math.round(this.gauge * 10) / 10,
       gaugeMode: this.gaugeMode,
       failedOut: this.failedOut,

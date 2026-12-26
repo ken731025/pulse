@@ -167,4 +167,26 @@ describe('GameEngine', () => {
     expect(up?.grade).toBe('BAD');
     expect(engine.combo).toBe(0);
   });
+
+  it('buildResult 正確記錄有效命中 hitDeltas 與 deltaStdDevMs，並排除 POOR 漏判干擾', () => {
+    const chart = createMockChart([
+      { id: 'd1', lane: 1, timeMs: 1000 },
+      { id: 'd2', lane: 2, timeMs: 2000 },
+      { id: 'd3', lane: 3, timeMs: 3000 },
+      { id: 'd4', lane: 4, timeMs: 4000 },
+    ]);
+    const engine = new GameEngine(chart, 'bm98-normal');
+
+    engine.handleLaneDown(1, 1080, 1080); // +80ms
+    engine.handleLaneDown(2, 2090, 2090); // +90ms
+    engine.handleLaneDown(3, 3085, 3085); // +85ms
+    // d4 故意不按讓它漏判 POOR
+    engine.update(4500, 4500, 0.016);
+
+    const res = engine.buildResult();
+    expect(res.hitDeltas).toEqual([80, 90, 85]);
+    expect(res.deltaStdDevMs).toBeDefined();
+    expect(res.deltaStdDevMs!).toBeGreaterThanOrEqual(3);
+    expect(res.deltaStdDevMs!).toBeLessThanOrEqual(6);
+  });
 });
