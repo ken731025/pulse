@@ -59,6 +59,7 @@ export class GameEngine {
   public readonly notes: RuntimeNote[];
 
   public score = 0;
+  public scoreMultiplier = 1.0;
   public exScore = 0;
   public combo = 0;
   public maxCombo = 0;
@@ -80,6 +81,8 @@ export class GameEngine {
   public slowCount = 0;
   private deltaSum = 0;
   private deltaSamples = 0;
+  private weightedScoreUnits = 0;
+  private hasNonUnitMultiplier = false;
 
   public lastJudge: JudgeEvent | null = null;
   public lanePressed: boolean[];
@@ -88,6 +91,7 @@ export class GameEngine {
   public scratchVelocity = 0.015;
 
   public gaugeHistory: { progress: number; value: number }[] = [];
+  public scoreBuckets: number[] = [];
   private lastSampledBucket = -1;
   private totalJudgeUnits: number;
 
@@ -252,12 +256,26 @@ export class GameEngine {
   }
 
   /**
+   * 施加具方向性的 DJ 搓盤角速度脈衝（+1 順時針推碟 / -1 逆時針拉碟）
+   */
+  public applyScratchImpulse(direction: 1 | -1, intensity = 1): void {
+    const dir = direction < 0 ? -1 : 1;
+    const clampedIntensity = Math.max(0.3, Math.min(2.0, Number.isFinite(intensity) ? intensity : 1));
+    this.scratchVelocity = dir * 0.28 * clampedIntensity;
+  }
+
+  /**
    * 每幀呼叫：更新漏判音符、長押自然完成、轉盤減速動畫與血條歷程採樣
    */
   public update(songTimeMs: number, visualNowMs: number, dtSec: number): void {
-    // 轉盤慣性旋轉動畫
+    // 轉盤慣性旋轉動畫（支援正負方向平滑衰減回基礎慢速旋轉 0.014）
+    const baseScratchVel = 0.014;
     this.scratchAngle += this.scratchVelocity * (dtSec * 60);
-    this.scratchVelocity = Math.max(0.014, this.scratchVelocity * Math.pow(0.88, dtSec * 60));
+    const decay = Math.pow(0.88, dtSec * 60);
+    this.scratchVelocity = baseScratchVel + (this.scratchVelocity - baseScratchVel) * decay;
+    if (Math.abs(this.scratchVelocity - baseScratchVel) < 0.0005) {
+      this.scratchVelocity = baseScratchVel;
+    }
 
     for (const note of this.notes) {
       if (note.state === 'pending') {
@@ -281,11 +299,20 @@ export class GameEngine {
       }
     }
 
-    // 記錄血條曲線（共 50 個點）
+    // 記錄血條曲線與幽靈分數曲線（共 50 個點，每 2% 進度取樣一次）
     if (this.chart.durationMs > 0 && songTimeMs >= 0) {
       const progress = Math.min(1, songTimeMs / this.chart.durationMs);
       const bucket = Math.floor(progress * 50);
       if (bucket > this.lastSampledBucket) {
+        const pct = Math.min(100, Math.max(0, Math.round((this.score / 1_000_000) * 100)));
+        const startBucket = Math.max(0, this.lastSampledBucket + 1);
+        const endBucket = Math.min(49, bucket);
+        for (let b = startBucket; b <= endBucket; b++) {
+          this.scoreBuckets[b] = pct;
+        }
+        if (bucket >= 50) {
+          this.scoreBuckets[49] = pct;
+        }
         this.lastSampledBucket = bucket;
         this.gaugeHistory.push({ progress, value: Math.round(this.gauge * 10) / 10 });
       }
@@ -327,12 +354,27 @@ export class GameEngine {
       this.maxCombo = this.combo;
     }
 
-    // 1,000,000 分制精確計算
-    const weightedHits =
-      this.counts['P-GREAT'] * 1.0 +
-      this.counts.GREAT * 0.8 +
-      this.counts.GOOD * 0.5;
-    this.score = Math.round((weightedHits / this.totalJudgeUnits) * 1_000_000);
+    // 1,000,000 分制精確計算（支援時間扭曲倍率；全程 1.0x 時完全保留原始精確公式）
+    const gradeWeight =
+      grade === 'P-GREAT' ? 1.0 : grade === 'GREAT' ? 0.8 : grade === 'GOOD' ? 0.5 : 0;
+    const mult =
+      Number.isFinite(this.scoreMultiplier) && this.scoreMultiplier > 0
+        ? this.scoreMultiplier
+        : 1.0;
+    if (mult !== 1.0) {
+      this.hasNonUnitMultiplier = true;
+    }
+    this.weightedScoreUnits += gradeWeight * mult;
+
+    if (!this.hasNonUnitMultiplier) {
+      const weightedHits =
+        this.counts['P-GREAT'] * 1.0 +
+        this.counts.GREAT * 0.8 +
+        this.counts.GOOD * 0.5;
+      this.score = Math.round((weightedHits / this.totalJudgeUnits) * 1_000_000);
+    } else {
+      this.score = Math.round((this.weightedScoreUnits / this.totalJudgeUnits) * 1_000_000);
+    }
 
     // Groove Gauge 血條增減
     this.updateGauge(grade);
@@ -485,6 +527,7 @@ export class GameEngine {
       fullCombo,
       rank,
       gaugeHistory: this.gaugeHistory,
+      scoreBuckets: [...this.scoreBuckets],
       playedAt: Date.now(),
     };
   }

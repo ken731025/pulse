@@ -1,11 +1,19 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Bomb, Play, ShieldAlert, X } from 'lucide-react';
+import { sharedAudioEngine } from './audio/AudioEngine';
 import { getBuiltinDemoCharts } from './audio/SynthDemoTracks';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
 import { ChartEditor } from './components/ChartEditor';
 import { GameplayScreen } from './components/GameplayScreen';
 import { ResultScreen } from './components/ResultScreen';
 import { SettingsModal } from './components/SettingsModal';
-import { SongSelect } from './components/SongSelect';
+import { SongSelect, type MysteryDisplayInfo } from './components/SongSelect';
+import {
+  decodeGhostChallenge,
+  decodeMysteryBomb,
+  type GhostChallengePayload,
+  type MysteryBombPayload,
+} from './social/ShareCodec';
 import {
   getAllBestRecords,
   getAllCustomCharts,
@@ -21,6 +29,51 @@ import type { BestRecord, PlayerSettings, PlayResult } from './types/game';
 
 type ScreenView = 'select' | 'play' | 'result' | 'editor';
 
+function buildMysteryBombChart(payload: MysteryBombPayload): PulseChart {
+  const lastNoteMs = payload.notes.reduce(
+    (max, n) => Math.max(max, n.endTimeMs ?? n.timeMs),
+    0
+  );
+  return {
+    id: `bomb-${payload.videoId}-${payload.notes.length}`,
+    title: payload.title || `YouTube (${payload.videoId})`,
+    artist: `毒譜盲盒 • 來自 ${payload.sender}`,
+    genre: 'MYSTERY BOMB',
+    sourceType: 'youtube',
+    keyMode: payload.keyMode,
+    bpm: payload.bpm || 140,
+    durationMs: Math.max(60_000, lastNoteMs + 15_000),
+    difficulty: 'ANOTHER',
+    level: 10,
+    offsetMs: payload.offsetMs || 0,
+    notes: payload.notes.map((n, idx) => ({
+      id: `bomb-n-${idx}`,
+      lane: n.lane,
+      timeMs: n.timeMs,
+      endTimeMs: n.endTimeMs,
+    })),
+    bpmEvents: [{ timeMs: 0, bpm: payload.bpm || 140, beat: 0 }],
+    bgmEvents: [],
+    bgaEvents: [],
+    youtubeVideoId: payload.videoId,
+    thumbnailUrl: `https://i.ytimg.com/vi/${payload.videoId}/hqdefault.jpg`,
+    coverAccent: '#f43f5e',
+  };
+}
+
+function findMatchingChartForGhost(
+  charts: PulseChart[],
+  ghost: GhostChallengePayload
+): PulseChart | undefined {
+  const exact = charts.find((c) => c.id === ghost.chartId);
+  if (exact) return exact;
+  return charts.find(
+    (c) =>
+      (c.youtubeVideoId && ghost.chartId.includes(c.youtubeVideoId)) ||
+      (c.songGroupId && ghost.chartId.includes(c.songGroupId))
+  );
+}
+
 export const App: React.FC = () => {
   const [view, setView] = useState<ScreenView>('select');
   const [charts, setCharts] = useState<PulseChart[]>(() => [
@@ -35,6 +88,20 @@ export const App: React.FC = () => {
   const [playStartMs, setPlayStartMs] = useState(0);
   const [lastResult, setLastResult] = useState<PlayResult | null>(null);
   const [returnToEditor, setReturnToEditor] = useState(false);
+
+  // #3 幽靈戰書 & #4 毒譜盲盒狀態
+  const [activeGhost, setActiveGhost] = useState<GhostChallengePayload | null>(null);
+  const [selectedChartId, setSelectedChartId] = useState<string | undefined>(undefined);
+  const [mysteryInfo, setMysteryInfo] = useState<MysteryDisplayInfo | null>(null);
+  const [pendingBombModal, setPendingBombModal] = useState<{
+    chart: PulseChart;
+    payload: MysteryBombPayload;
+  } | null>(null);
+
+  const chartsRef = useRef(charts);
+  chartsRef.current = charts;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   // 初始化載入 IndexedDB 最佳紀錄與已儲存的自訂譜面
   useEffect(() => {
@@ -79,11 +146,84 @@ export const App: React.FC = () => {
   }, []);
 
   const handleStartPlay = useCallback((chart: PulseChart, startMs = 0, fromEditor = false) => {
+    // 若開啟盲盒曲目，按下 START 瞬間即揭曉真身
+    setMysteryInfo((prev) =>
+      prev && prev.chartId === chart.id && !prev.revealed
+        ? { ...prev, revealed: true }
+        : prev
+    );
+    setPendingBombModal(null);
     setActiveChart(chart);
     setPlayStartMs(startMs);
     setReturnToEditor(fromEditor);
     setView('play');
   }, []);
+
+  // 頁面啟動與 hashchange 時自動解析 #vs= 幽靈戰書與 #bomb= 毒譜盲盒
+  useEffect(() => {
+    let cancelled = false;
+
+    const processLocationHash = async () => {
+      const hash = window.location.hash || '';
+      if (!hash) return;
+
+      if (hash.startsWith('#vs=')) {
+        const ghost = await decodeGhostChallenge(hash);
+        if (cancelled || !ghost) return;
+        setActiveGhost(ghost);
+        const matched = findMatchingChartForGhost(chartsRef.current, ghost);
+        if (matched) {
+          setSelectedChartId(matched.id);
+        }
+        setView('select');
+      } else if (hash.startsWith('#bomb=')) {
+        const bomb = await decodeMysteryBomb(hash);
+        if (cancelled || !bomb) return;
+        const bombChart = buildMysteryBombChart(bomb);
+        handleAddCharts([bombChart]);
+        setSelectedChartId(bombChart.id);
+
+        // 強制套用盲盒設定的血條規則（如 SURVIVAL 5-MISS）
+        const nextSettings: PlayerSettings = {
+          ...settingsRef.current,
+          gaugeMode: bomb.gaugeMode,
+          survivalMissLimit: bomb.missLimit,
+        };
+        handleUpdateSettings(nextSettings);
+
+        setMysteryInfo({
+          chartId: bombChart.id,
+          sender: bomb.sender || '神秘譜師',
+          revealed: !bomb.mystery,
+        });
+        setPendingBombModal({ chart: bombChart, payload: bomb });
+        setView('select');
+      }
+    };
+
+    void processLocationHash();
+    const onHashChange = () => {
+      void processLocationHash();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [handleAddCharts, handleUpdateSettings]);
+
+  const handleAcceptGhost = useCallback(
+    (ghost: GhostChallengePayload) => {
+      const matched = findMatchingChartForGhost(chartsRef.current, ghost);
+      if (!matched) return;
+      if (ghost.gaugeMode && ghost.gaugeMode !== settingsRef.current.gaugeMode) {
+        handleUpdateSettings({ ...settingsRef.current, gaugeMode: ghost.gaugeMode });
+      }
+      setSelectedChartId(matched.id);
+      handleStartPlay(matched, 0, false);
+    },
+    [handleStartPlay, handleUpdateSettings]
+  );
 
   const handleCompletePlay = useCallback(async (result: PlayResult) => {
     setLastResult(result);
@@ -150,6 +290,11 @@ export const App: React.FC = () => {
           }}
           onAddCharts={handleAddCharts}
           onOpenSettings={() => setSettingsOpen(true)}
+          activeGhost={activeGhost}
+          onAcceptGhost={handleAcceptGhost}
+          onDismissGhost={() => setActiveGhost(null)}
+          mysteryInfo={mysteryInfo}
+          externalSelectedId={selectedChartId}
         />
       )}
 
@@ -162,6 +307,7 @@ export const App: React.FC = () => {
           onComplete={handleCompletePlay}
           onExit={() => setView(returnToEditor ? 'editor' : 'select')}
           startFromMs={playStartMs}
+          activeGhost={activeGhost}
         />
       )}
 
@@ -169,6 +315,11 @@ export const App: React.FC = () => {
         <ResultScreen
           result={lastResult}
           bestRecord={records[lastResult.chartId]}
+          playerName={settings.playerName}
+          onUpdatePlayerName={(name) =>
+            handleUpdateSettings({ ...settings, playerName: name })
+          }
+          activeGhost={activeGhost}
           onRetry={() => {
             if (activeChart) handleStartPlay(activeChart, 0, false);
           }}
@@ -184,6 +335,148 @@ export const App: React.FC = () => {
           onTestPlay={(chart, startMs) => handleStartPlay(chart, startMs, true)}
           onBack={() => setView('select')}
         />
+      )}
+
+      {/* #4 收到神秘毒譜盲盒挑戰卡片（按 START 瞬間才揭曉真實 MV 與歌名） */}
+      {pendingBombModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 85,
+            background: 'rgba(2, 6, 23, 0.86)',
+            backdropFilter: 'blur(10px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+          onClick={() => setPendingBombModal(null)}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              width: 'min(480px, 95vw)',
+              borderRadius: 20,
+              padding: 26,
+              border: '2px solid rgba(244, 63, 94, 0.78)',
+              boxShadow: '0 0 48px rgba(244, 63, 94, 0.35)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
+              textAlign: 'center',
+              position: 'relative',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="neon-btn neon-btn-ghost"
+              style={{ position: 'absolute', top: 14, right: 14, padding: 6 }}
+              onClick={() => setPendingBombModal(null)}
+            >
+              <X size={16} />
+            </button>
+
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <div
+                style={{
+                  width: 60,
+                  height: 60,
+                  borderRadius: '50%',
+                  background: 'rgba(244, 63, 94, 0.22)',
+                  border: '2px solid #fb7185',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 0 24px rgba(244, 63, 94, 0.55)',
+                }}
+              >
+                <Bomb size={30} color="#fda4af" />
+              </div>
+            </div>
+
+            <div>
+              <div className="font-display" style={{ fontSize: 12, color: '#fda4af', letterSpacing: '0.16em' }}>
+                INCOMING MYSTERY BOMB // 收到毒譜盲盒
+              </div>
+              <h2 className="font-display" style={{ margin: '6px 0 4px', fontSize: 26, color: '#fff' }}>
+                {pendingBombModal.payload.mystery
+                  ? '??? 神秘毒譜盲盒挑戰'
+                  : pendingBombModal.chart.title}
+              </h2>
+              <div style={{ fontSize: 13.5, color: '#fbcfe8' }}>
+                來自 <strong>{pendingBombModal.payload.sender || '神秘譜師'}</strong> 的特製 YouTube 譜面
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.82)',
+                border: '1px solid rgba(244, 63, 94, 0.35)',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 8,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>音符數</div>
+                <div className="font-display" style={{ fontSize: 17, color: '#38bdf8' }}>
+                  {pendingBombModal.chart.notes.length}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>BPM / 模式</div>
+                <div className="font-display" style={{ fontSize: 15, color: '#facc15' }}>
+                  {pendingBombModal.chart.bpm} • {pendingBombModal.chart.keyMode.toUpperCase()}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 10, color: '#94a3b8' }}>鎖定規則</div>
+                <div className="font-display" style={{ fontSize: 13, color: '#fb7185', fontWeight: 800 }}>
+                  {pendingBombModal.payload.gaugeMode === 'survival'
+                    ? `SURVIVAL ${pendingBombModal.payload.missLimit}M`
+                    : pendingBombModal.payload.gaugeMode.toUpperCase()}
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                fontSize: 12,
+                color: '#fde68a',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+            >
+              <ShieldAlert size={14} />
+              已強制套用盲盒血條規則，按下 START 瞬間才會揭曉真實 MV 與歌名！
+            </div>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                className="neon-btn neon-btn-ghost"
+                style={{ flex: 0.7 }}
+                onClick={() => setPendingBombModal(null)}
+              >
+                先回大廳
+              </button>
+              <button
+                className="neon-btn neon-btn-primary"
+                style={{ flex: 1.5, padding: '12px 18px', fontSize: 15 }}
+                onClick={() => {
+                  sharedAudioEngine.unlockForMobile();
+                  handleStartPlay(pendingBombModal.chart, 0, false);
+                }}
+              >
+                <Play size={17} fill="#fff" /> START // 拆開盲盒開打！
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {settingsOpen && (

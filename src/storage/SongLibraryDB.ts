@@ -63,11 +63,53 @@ export function loadSettings(): PlayerSettings {
       parsed.gaugeMode === 'arcade-hard'
         ? 'ex-hard'
         : (parsed.gaugeMode as PlayerSettings['gaugeMode'] | undefined) ?? DEFAULT_SETTINGS.gaugeMode;
+    const normalizedPartyMode: PlayerSettings['partyMode'] =
+      parsed.partyMode === 'solo' ||
+      parsed.partyMode === 'coop-2p' ||
+      parsed.partyMode === 'versus-split' ||
+      parsed.partyMode === 'tabletop-180'
+        ? parsed.partyMode
+        : DEFAULT_SETTINGS.partyMode;
+
+    const normalizedInstrument: PlayerSettings['harmonicInstrument'] =
+      parsed.harmonicInstrument === 'off' ||
+      parsed.harmonicInstrument === 'piano' ||
+      parsed.harmonicInstrument === 'eurobeat' ||
+      parsed.harmonicInstrument === 'chiptune'
+        ? parsed.harmonicInstrument
+        : DEFAULT_SETTINGS.harmonicInstrument;
+
     const merged: PlayerSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
       gaugeMode: normalizedGaugeMode,
       survivalMissLimit: parsed.survivalMissLimit ?? DEFAULT_SETTINGS.survivalMissLimit,
+      playerName:
+        typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0
+          ? parsed.playerName
+          : DEFAULT_SETTINGS.playerName,
+      partyMode: normalizedPartyMode,
+      harmonicInstrument: normalizedInstrument,
+      arcadeCabinetMode:
+        typeof parsed.arcadeCabinetMode === 'boolean'
+          ? parsed.arcadeCabinetMode
+          : DEFAULT_SETTINGS.arcadeCabinetMode,
+      gyroScratchEnabled:
+        typeof parsed.gyroScratchEnabled === 'boolean'
+          ? parsed.gyroScratchEnabled
+          : DEFAULT_SETTINGS.gyroScratchEnabled,
+      wheelScratchEnabled:
+        typeof parsed.wheelScratchEnabled === 'boolean'
+          ? parsed.wheelScratchEnabled
+          : DEFAULT_SETTINGS.wheelScratchEnabled,
+      mvBridgeEnabled:
+        typeof parsed.mvBridgeEnabled === 'boolean'
+          ? parsed.mvBridgeEnabled
+          : DEFAULT_SETTINGS.mvBridgeEnabled,
+      chronoWarpEnabled:
+        typeof parsed.chronoWarpEnabled === 'boolean'
+          ? parsed.chronoWarpEnabled
+          : DEFAULT_SETTINGS.chronoWarpEnabled,
       keyBindings: {
         '5k+s': {
           ...DEFAULT_SETTINGS.keyBindings['5k+s'],

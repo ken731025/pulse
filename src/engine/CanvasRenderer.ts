@@ -1,6 +1,18 @@
 import type { KeyMode, LayoutMode } from '../types/chart';
 import { formatKeyCode, type JudgeGrade, type KeyBindings, type PlayerSettings } from '../types/game';
-import type { GameEngine } from './GameEngine';
+import type { ChronoState } from './ChronoWarpController';
+import type { PartyMode } from './CoopPartyManager';
+import { computeBridgeTrajectory } from './CrossNotePlanner';
+import type { GameEngine, RuntimeNote } from './GameEngine';
+
+export interface RenderExtras {
+  crossOrigins?: Map<string, number>;
+  chronoState?: ChronoState;
+  chronoEnergy?: number;
+  ghostDiff?: { name: string; diffScore: number } | null;
+  versusEngine?: GameEngine | null;
+  partyMode?: PartyMode;
+}
 
 interface HitParticle {
   x: number;
@@ -11,6 +23,7 @@ interface HitParticle {
   maxLife: number;
   color: string;
   size: number;
+  gravityDir: 1 | -1;
 }
 
 export interface LaneGeometry {
@@ -50,14 +63,22 @@ const JUDGE_COLORS: Record<JudgeGrade, { main: string; glow: string }> = {
 export class CanvasRenderer {
   private particles: HitParticle[] = [];
   private lastJudgeId = -1;
+  private lastJudgeIdP2 = -1;
 
-  public spawnHitBurst(laneX: number, laneW: number, judgeY: number, grade: JudgeGrade): void {
+  public spawnHitBurst(
+    laneX: number,
+    laneW: number,
+    judgeY: number,
+    grade: JudgeGrade,
+    flipY = false
+  ): void {
     const colors = JUDGE_COLORS[grade];
     const count = grade === 'P-GREAT' ? 12 : grade === 'GREAT' ? 8 : 5;
     const cx = laneX + laneW / 2;
+    const ySign: 1 | -1 = flipY ? -1 : 1;
     for (let i = 0; i < count; i++) {
       // 控制粒子上限避免大量連打時拖慢幀率
-      if (this.particles.length >= 48) {
+      if (this.particles.length >= 64) {
         this.particles.shift();
       }
       const angle = -Math.PI * Math.random();
@@ -66,11 +87,12 @@ export class CanvasRenderer {
         x: cx + (Math.random() - 0.5) * laneW * 0.65,
         y: judgeY,
         vx: Math.cos(angle) * speed * (Math.random() > 0.5 ? 1 : -1) * 0.85,
-        vy: Math.sin(angle) * speed - 1.2,
+        vy: (Math.sin(angle) * speed - 1.2) * ySign,
         life: 0,
         maxLife: 0.24 + Math.random() * 0.2,
         color: i % 2 === 0 ? colors.main : colors.glow,
         size: 3 + Math.random() * 3.5,
+        gravityDir: ySign,
       });
     }
   }
@@ -421,9 +443,40 @@ export class CanvasRenderer {
     settings: PlayerSettings,
     songTimeMs: number,
     visualNowMs: number,
-    dtSec: number
+    dtSec: number,
+    extras?: RenderExtras
   ): LayoutMetrics {
     ctx.clearRect(0, 0, width, height);
+
+    const partyMode: PartyMode = extras?.partyMode ?? settings.partyMode ?? 'solo';
+    if (partyMode === 'versus-split') {
+      return this.renderVersusSplit(
+        ctx,
+        width,
+        height,
+        engine,
+        extras?.versusEngine ?? engine,
+        settings,
+        songTimeMs,
+        visualNowMs,
+        dtSec,
+        extras
+      );
+    }
+    if (partyMode === 'tabletop-180') {
+      return this.renderTabletop180(
+        ctx,
+        width,
+        height,
+        engine,
+        extras?.versusEngine ?? engine,
+        settings,
+        songTimeMs,
+        visualNowMs,
+        dtSec,
+        extras
+      );
+    }
 
     const layout = this.computeLayout(
       width,
@@ -444,6 +497,9 @@ export class CanvasRenderer {
         this.spawnHitBurst(lg.x, lg.width, layout.judgeY, engine.lastJudge.grade);
       }
     }
+
+    const chronoState: ChronoState = extras?.chronoState ?? 'normal';
+    const isOverclock = chronoState === 'overclock';
 
     // 下落速度：pixels per ms
     const pxPerMs = 0.28 * settings.hiSpeed;
@@ -510,13 +566,31 @@ export class CanvasRenderer {
 
     // 4. 繪製判定線（零 shadowBlur 雙層發光霓虹橫條，速度提升 20 倍）
     for (const grp of layout.groups) {
-      ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
+      ctx.fillStyle =
+        chronoState === 'bullet'
+          ? 'rgba(56, 189, 248, 0.34)'
+          : isOverclock
+          ? 'rgba(250, 204, 21, 0.34)'
+          : 'rgba(244, 63, 94, 0.28)';
       ctx.fillRect(grp.x + 1, layout.judgeY - 7, grp.w - 2, 14);
-      ctx.fillStyle = '#fb7185';
+      ctx.fillStyle =
+        chronoState === 'bullet' ? '#38bdf8' : isOverclock ? '#f59e0b' : '#fb7185';
       ctx.fillRect(grp.x + 1, layout.judgeY - 3, grp.w - 2, 6);
       ctx.fillStyle = '#fff1f2';
       ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 2);
     }
+
+    // 判斷是否啟用「MV 破牆立交橋」跨螢幕飛越音符
+    const crossOrigins = extras?.crossOrigins;
+    const enableBridge = Boolean(
+      crossOrigins &&
+        crossOrigins.size > 0 &&
+        settings.mvBridgeEnabled &&
+        !settings.hideVideo &&
+        !layout.isPortraitMobile &&
+        settings.layoutMode === 'split-center'
+    );
+    const bridgeNotes: RuntimeNote[] = [];
 
     // 5. 繪製音符（包含長押尾帶與單鍵；完全避免每顆建立 Gradient 與 shadowBlur）
     ctx.save();
@@ -532,6 +606,15 @@ export class CanvasRenderer {
       const lg = laneMap.get(note.lane);
       if (!lg) continue;
 
+      const isLong = Boolean(note.endTimeMs && note.endTimeMs > note.timeMs);
+      if (enableBridge && !isLong && crossOrigins!.has(note.id)) {
+        const headY = layout.judgeY - (note.timeMs - songTimeMs) * pxPerMs;
+        if (headY >= layout.trackTop - 36 && headY <= layout.judgeY + 80) {
+          bridgeNotes.push(note);
+        }
+        continue;
+      }
+
       const headY = layout.judgeY - (note.timeMs - songTimeMs) * pxPerMs;
       const tailY = note.endTimeMs
         ? layout.judgeY - (note.endTimeMs - songTimeMs) * pxPerMs
@@ -544,7 +627,7 @@ export class CanvasRenderer {
       const isMissed = note.state === 'missed';
 
       // 長押本體光帶（使用雙層純色取代每顆 Gradient）
-      if (note.endTimeMs && note.endTimeMs > note.timeMs) {
+      if (isLong) {
         const bodyTop = Math.min(tailY, drawHeadY);
         const bodyHeight = Math.max(4, drawHeadY - bodyTop);
         const pad = lg.isScratch ? 8 : 7;
@@ -603,6 +686,14 @@ export class CanvasRenderer {
         ctx.fillRect(nx, ny + noteH - 4, nw, 4);
       }
 
+      // 超頻暴走狀態於音符疊加金焰光暈與熾焰頂邊
+      if (isOverclock && !isMissed) {
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+        ctx.fillRect(nx - 2, ny - 4, nw + 4, noteH + 6);
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(nx, ny - 1, nw, 3);
+      }
+
       // 高光內飾條
       ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.fillRect(nx + 3, ny + 2, nw - 6, 3);
@@ -610,6 +701,34 @@ export class CanvasRenderer {
       if (isMissed) ctx.globalAlpha = 1;
     }
     ctx.restore();
+
+    // 5b. 繪製「MV 破牆立交橋」跨螢幕飛越音符（跳過軌道 clip()，於中央 MV 上方繪製金色音符與 4 段霓虹殘影）
+    if (bridgeNotes.length > 0 && crossOrigins) {
+      this.drawCrossBridgeNotes(
+        ctx,
+        bridgeNotes,
+        crossOrigins,
+        laneMap,
+        layout,
+        width,
+        songTimeMs,
+        pxPerMs,
+        noteH
+      );
+    }
+
+    // 5c. 繪製時間扭曲（子彈時間冰藍光框 / 超頻暴走金焰特效）
+    if (chronoState !== 'normal') {
+      this.drawChronoTrackEffects(
+        ctx,
+        layout.groups,
+        layout.trackTop,
+        trackHeight + layout.keyDeckHeight,
+        chronoState,
+        extras?.chronoEnergy,
+        visualNowMs
+      );
+    }
 
     // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座
     this.drawKeyDeck(ctx, layout, engine, settings.keyBindings);
@@ -619,6 +738,16 @@ export class CanvasRenderer {
 
     // 8. 繪製判定大字、Combo 與 FAST/SLOW 提示
     this.drawJudgeFeedback(ctx, layout, engine, settings, visualNowMs);
+
+    // 9. 2P 協力模式左右分工標記
+    if (partyMode === 'coop-2p') {
+      this.drawCoopSideBadges(ctx, layout);
+    }
+
+    // 10. 幽靈戰書即時分差（領先綠 / 落後紅）
+    if (extras?.ghostDiff) {
+      this.drawGhostDiffBadge(ctx, layout, settings, extras.ghostDiff);
+    }
 
     return layout;
   }
@@ -832,7 +961,7 @@ export class CanvasRenderer {
       }
       p.x += p.vx * (dtSec * 60);
       p.y += p.vy * (dtSec * 60);
-      p.vy += 0.14 * (dtSec * 60);
+      p.vy += 0.14 * p.gravityDir * (dtSec * 60);
 
       const alpha = 1 - p.life / p.maxLife;
       const sz = p.size * alpha;
@@ -841,6 +970,871 @@ export class CanvasRenderer {
       ctx.fillRect(p.x - sz, p.y - sz, sz * 2, sz * 2);
     }
     ctx.restore();
+  }
+
+  /**
+   * 繪製「MV 破牆立交橋」金色跨螢幕飛越音符與 4 段霓虹殘影
+   */
+  private drawCrossBridgeNotes(
+    ctx: CanvasRenderingContext2D,
+    bridgeNotes: RuntimeNote[],
+    crossOrigins: Map<string, number>,
+    laneMap: Map<number, LaneGeometry>,
+    layout: LayoutMetrics,
+    canvasWidth: number,
+    songTimeMs: number,
+    pxPerMs: number,
+    noteH: number
+  ): void {
+    const trackHeight = Math.max(1, layout.judgeY - layout.trackTop);
+    const centerArcX =
+      layout.videoRect.w > 0
+        ? layout.videoRect.x + layout.videoRect.w / 2
+        : canvasWidth / 2;
+
+    ctx.save();
+    for (const note of bridgeNotes) {
+      const targetLg = laneMap.get(note.lane);
+      const originLane = crossOrigins.get(note.id);
+      const originLg = originLane !== undefined ? laneMap.get(originLane) : undefined;
+      if (!targetLg || !originLg) continue;
+
+      const headY = layout.judgeY - (note.timeMs - songTimeMs) * pxPerMs;
+      const progress01 = (headY - layout.trackTop) / trackHeight;
+      if (progress01 < -0.05) continue;
+
+      const originX = originLg.x + originLg.width / 2;
+      const targetX = targetLg.x + targetLg.width / 2;
+      const traj = computeBridgeTrajectory(
+        progress01,
+        originX,
+        targetX,
+        layout.trackTop,
+        layout.judgeY,
+        centerArcX
+      );
+
+      const isMissed = note.state === 'missed';
+      const baseAlpha = (isMissed ? 0.4 : 1) * traj.alpha;
+      const nw = (targetLg.width - 6) * traj.scale;
+      const nh = noteH * Math.max(1, traj.scale * 0.96);
+
+      // 繪製 4 段霓虹殘影（由遠到近）
+      if (traj.trail.length > 0 && !isMissed) {
+        for (let i = traj.trail.length - 1; i >= 0; i--) {
+          const tp = traj.trail[i];
+          const shrink = 1 - (i + 1) * 0.13;
+          const tw = nw * shrink;
+          const th = nh * shrink;
+          ctx.globalAlpha = baseAlpha * tp.alpha;
+          ctx.fillStyle = i % 2 === 0 ? '#facc15' : '#38bdf8';
+          ctx.fillRect(tp.x - tw / 2 - 2, tp.y - th / 2 - 2, tw + 4, th + 4);
+          ctx.fillStyle = i % 2 === 0 ? '#fef08a' : '#bae6fd';
+          ctx.fillRect(tp.x - tw / 2, tp.y - th / 2, tw, th);
+        }
+      }
+
+      // 繪製金色破牆本體
+      const nx = traj.x - nw / 2;
+      const ny = traj.y - nh / 2;
+      ctx.globalAlpha = baseAlpha;
+
+      // 外層金光暈
+      ctx.fillStyle = traj.inBridge
+        ? 'rgba(250, 204, 21, 0.42)'
+        : 'rgba(250, 204, 21, 0.28)';
+      ctx.fillRect(nx - 3, ny - 3, nw + 6, nh + 6);
+
+      // 金色主體與琥珀底緣
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(nx, ny, nw, nh);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(nx, ny + nh - 4, nw, 4);
+
+      // 白金高光與中央閃耀稜形標記
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(nx + 3, ny + 2, Math.max(4, nw - 6), 3);
+
+      const cx = traj.x;
+      const cy = traj.y;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 4);
+      ctx.lineTo(cx + 5, cy);
+      ctx.lineTo(cx, cy + 4);
+      ctx.lineTo(cx - 5, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 時間扭曲軌道邊緣特效：
+   * - bullet（子彈時間 0.75x）：冰藍光框與霜藍掃描微光
+   * - overclock（超頻暴走 1.25x）：金焰邊框與上升火焰火花
+   */
+  private drawChronoTrackEffects(
+    ctx: CanvasRenderingContext2D,
+    groups: { x: number; w: number; side: 'left' | 'right' }[],
+    topY: number,
+    totalH: number,
+    chronoState: ChronoState,
+    chronoEnergy: number | undefined,
+    visualNowMs: number
+  ): void {
+    if (chronoState === 'normal') return;
+    const lowWarn =
+      typeof chronoEnergy === 'number' && chronoEnergy < 20
+        ? 0.45 + 0.55 * Math.abs(Math.sin(visualNowMs / 90))
+        : 1;
+    const pulse = (0.72 + 0.28 * Math.sin(visualNowMs / 130)) * lowWarn;
+
+    ctx.save();
+    for (const grp of groups) {
+      if (chronoState === 'bullet') {
+        // 冰藍外發光框 + 銳利內框
+        ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 * pulse})`;
+        ctx.lineWidth = 7;
+        ctx.strokeRect(grp.x - 2, topY - 2, grp.w + 4, totalH + 4);
+
+        ctx.strokeStyle = `rgba(186, 230, 253, ${0.9 * pulse})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(grp.x, topY, grp.w, totalH);
+
+        // 微弱冰霜橫向掃描條
+        const scanY = topY + ((visualNowMs * 0.14) % Math.max(1, totalH));
+        ctx.fillStyle = `rgba(125, 211, 252, ${0.14 * pulse})`;
+        ctx.fillRect(grp.x + 1, scanY, grp.w - 2, 18);
+      } else {
+        // 超頻金焰外發光框 + 熾金內框
+        ctx.strokeStyle = `rgba(249, 115, 22, ${0.45 * pulse})`;
+        ctx.lineWidth = 8;
+        ctx.strokeRect(grp.x - 2, topY - 2, grp.w + 4, totalH + 4);
+
+        ctx.strokeStyle = `rgba(250, 204, 21, ${0.95 * pulse})`;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(grp.x, topY, grp.w, totalH);
+
+        // 軌道兩側上升金焰粒子（確定性計算，零 GC 配置）
+        const sparkCount = 6;
+        for (let i = 0; i < sparkCount; i++) {
+          const phase = ((visualNowMs * 0.0014 + i / sparkCount) % 1);
+          const sy = topY + totalH - phase * totalH;
+          const alpha = Math.sin(phase * Math.PI) * 0.85 * pulse;
+          const sz = 2.5 + (1 - phase) * 3.5;
+          ctx.fillStyle = i % 2 === 0 ? `rgba(250, 204, 21, ${alpha})` : `rgba(251, 146, 60, ${alpha})`;
+          ctx.fillRect(grp.x - sz * 0.6, sy - sz, sz, sz * 2.2);
+          ctx.fillRect(grp.x + grp.w - sz * 0.4, sy - sz, sz, sz * 2.2);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 繪製幽靈戰書即時分差徽章（領先綠 / 落後紅）
+   */
+  private drawGhostDiffBadge(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    settings: PlayerSettings,
+    ghostDiff: { name: string; diffScore: number }
+  ): void {
+    const ahead = ghostDiff.diffScore >= 0;
+    const sign = ahead ? '+' : '-';
+    const absScore = Math.abs(Math.round(ghostDiff.diffScore)).toLocaleString();
+    const safeName = (ghostDiff.name || 'GHOST').slice(0, 10);
+    const text = `VS ${safeName}  ${sign}${absScore}`;
+
+    ctx.save();
+    ctx.font = '800 12px Orbitron, sans-serif';
+    const textW = ctx.measureText(text).width;
+    const padX = 12;
+    const badgeW = textW + padX * 2;
+    const badgeH = 26;
+
+    let bx: number;
+    let by: number;
+    if (!settings.hideVideo && !layout.isPortraitMobile && layout.videoRect.w >= 140) {
+      bx = layout.videoRect.x + (layout.videoRect.w - badgeW) / 2;
+      by = layout.trackTop + 10;
+    } else {
+      const grp = layout.groups[0];
+      bx = grp ? grp.x + grp.w - badgeW - 6 : 12;
+      by = layout.trackTop + 8;
+    }
+
+    ctx.fillStyle = ahead ? 'rgba(6, 78, 59, 0.84)' : 'rgba(76, 5, 25, 0.84)';
+    this.roundRect(ctx, bx, by, badgeW, badgeH, 8);
+    ctx.fill();
+
+    ctx.strokeStyle = ahead ? 'rgba(74, 222, 128, 0.85)' : 'rgba(251, 113, 133, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = ahead ? '#4ade80' : '#fb7185';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, bx + badgeW / 2, by + badgeH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  /**
+   * 2P 協力模式左右分工提示標記
+   */
+  private drawCoopSideBadges(ctx: CanvasRenderingContext2D, layout: LayoutMetrics): void {
+    ctx.save();
+    ctx.font = '800 11px Orbitron, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (layout.groups.length >= 2) {
+      const left = layout.groups[0];
+      const right = layout.groups[1];
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.82)';
+      this.roundRect(ctx, left.x + 6, layout.trackTop + 6, 62, 20, 6);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText('P1 ZONE', left.x + 37, layout.trackTop + 16);
+
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.82)';
+      this.roundRect(ctx, right.x + right.w - 68, layout.trackTop + 6, 62, 20, 6);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText('P2 ZONE', right.x + right.w - 37, layout.trackTop + 16);
+    } else if (layout.groups.length === 1) {
+      const grp = layout.groups[0];
+      const splitX = grp.x + grp.w / 2;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(splitX, layout.trackTop);
+      ctx.lineTo(splitX, layout.judgeY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText('P1', grp.x + grp.w * 0.25, layout.trackTop + 14);
+      ctx.fillStyle = '#fb7185';
+      ctx.fillText('P2', grp.x + grp.w * 0.75, layout.trackTop + 14);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 雙人同機 4K 左右分割 PK 模式（versus-split）：
+   * 左側繪製 P1 4K（A/S/D/F），右側繪製 P2 4K（J/K/L/;），中央顯示 MV 或 VS 分隔區
+   */
+  private renderVersusSplit(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    p1Engine: GameEngine,
+    p2Engine: GameEngine,
+    settings: PlayerSettings,
+    songTimeMs: number,
+    visualNowMs: number,
+    dtSec: number,
+    extras?: RenderExtras
+  ): LayoutMetrics {
+    const isPortraitMobile = width < 680 && height > width;
+    const isCompactHeight = height < 520;
+    const scale = Math.max(0.7, Math.min(1.4, settings.laneWidthScale || 1.0));
+
+    const topMargin = isCompactHeight ? 42 : 56;
+    const bottomHud = isCompactHeight ? 54 : 82;
+    const keyDeckHeight = isCompactHeight ? 58 : 78;
+    const judgeY = height - bottomHud - keyDeckHeight;
+    const trackTop = topMargin;
+    const trackHeight = Math.max(80, judgeY - trackTop);
+
+    const edgePad = Math.max(8, Math.round(width * 0.014));
+    let keyW: number;
+    let p1X: number;
+    let p2X: number;
+    let videoRect: { x: number; y: number; w: number; h: number };
+
+    if (settings.hideVideo) {
+      const centerGap = Math.max(18, Math.round(width * 0.035));
+      const maxSideW = Math.max(112, Math.floor((width - edgePad * 2 - centerGap) / 2));
+      const rawKeyW = Math.round(Math.max(36, Math.min(86, width * 0.075)) * scale);
+      keyW = Math.max(24, Math.min(rawKeyW, Math.floor(maxSideW / 4)));
+      const groupW = keyW * 4;
+      p1X = Math.round(width / 2 - centerGap / 2 - groupW);
+      p2X = Math.round(width / 2 + centerGap / 2);
+      videoRect = { x: 0, y: topMargin, w: 0, h: 0 };
+    } else {
+      const centerMinW = Math.min(260, Math.max(110, Math.round(width * 0.24)));
+      const maxSideW = Math.max(100, Math.floor((width - edgePad * 2 - centerMinW - 20) / 2));
+      const rawKeyW = Math.round(Math.max(30, Math.min(68, width * 0.056)) * scale);
+      keyW = Math.max(22, Math.min(rawKeyW, Math.floor(maxSideW / 4)));
+      const groupW = keyW * 4;
+      p1X = edgePad;
+      p2X = width - edgePad - groupW;
+      const vx = p1X + groupW + 10;
+      const vw = Math.max(0, p2X - 10 - vx);
+      videoRect = { x: vx, y: topMargin, w: vw, h: height - topMargin - bottomHud };
+    }
+
+    const groupW = keyW * 4;
+    const p1Lanes: LaneGeometry[] = [];
+    const p2Lanes: LaneGeometry[] = [];
+    for (let i = 0; i < 4; i++) {
+      p1Lanes.push({
+        lane: i,
+        x: p1X + i * keyW,
+        width: keyW,
+        isScratch: false,
+        isBlueKey: i === 1 || i === 2,
+        side: 'left',
+      });
+      p2Lanes.push({
+        lane: i,
+        x: p2X + i * keyW,
+        width: keyW,
+        isScratch: false,
+        isBlueKey: i === 1 || i === 2,
+        side: 'right',
+      });
+    }
+
+    const groups: { x: number; w: number; side: 'left' | 'right' }[] = [
+      { x: p1X, w: groupW, side: 'left' },
+      { x: p2X, w: groupW, side: 'right' },
+    ];
+
+    // 偵測 P1 / P2 新判定觸發火花
+    if (p1Engine.lastJudge && p1Engine.lastJudge.timestampMs !== this.lastJudgeId) {
+      this.lastJudgeId = p1Engine.lastJudge.timestampMs;
+      const lg = p1Lanes[this.normalize4KLane(p1Engine.lastJudge.lane, p1Engine.chart.keyMode)];
+      if (lg && p1Engine.lastJudge.grade !== 'POOR') {
+        this.spawnHitBurst(lg.x, lg.width, judgeY, p1Engine.lastJudge.grade);
+      }
+    }
+    if (p2Engine.lastJudge && p2Engine.lastJudge.timestampMs !== this.lastJudgeIdP2) {
+      this.lastJudgeIdP2 = p2Engine.lastJudge.timestampMs;
+      const lg = p2Lanes[this.normalize4KLane(p2Engine.lastJudge.lane, p2Engine.chart.keyMode)];
+      if (lg && p2Engine.lastJudge.grade !== 'POOR') {
+        this.spawnHitBurst(lg.x, lg.width, judgeY, p2Engine.lastJudge.grade);
+      }
+    }
+
+    const pxPerMs = 0.28 * settings.hiSpeed;
+    const chronoState: ChronoState = extras?.chronoState ?? 'normal';
+
+    this.drawPlayer4KField(
+      ctx,
+      p1Engine,
+      p1Lanes,
+      groups[0],
+      trackTop,
+      judgeY,
+      keyDeckHeight,
+      settings,
+      songTimeMs,
+      visualNowMs,
+      pxPerMs,
+      'P1',
+      '#38bdf8',
+      ['A', 'S', 'D', 'F'],
+      chronoState
+    );
+    this.drawPlayer4KField(
+      ctx,
+      p2Engine,
+      p2Lanes,
+      groups[1],
+      trackTop,
+      judgeY,
+      keyDeckHeight,
+      settings,
+      songTimeMs,
+      visualNowMs,
+      pxPerMs,
+      'P2',
+      '#fb7185',
+      ['J', 'K', 'L', ';'],
+      chronoState
+    );
+
+    if (chronoState !== 'normal') {
+      this.drawChronoTrackEffects(
+        ctx,
+        groups,
+        trackTop,
+        trackHeight + keyDeckHeight,
+        chronoState,
+        extras?.chronoEnergy,
+        visualNowMs
+      );
+    }
+
+    // 中央 VS 徽章（隱藏影片時顯示於兩軌之間）
+    if (settings.hideVideo) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      this.roundRect(ctx, width / 2 - 20, trackTop + trackHeight * 0.42 - 14, 40, 28, 8);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.font = '900 13px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('VS', width / 2, trackTop + trackHeight * 0.42);
+      ctx.restore();
+    }
+
+    this.updateAndDrawParticles(ctx, dtSec);
+
+    return {
+      lanes: [...p1Lanes, ...p2Lanes],
+      judgeY,
+      trackTop,
+      keyDeckHeight,
+      isPortraitMobile,
+      isCompactHeight,
+      videoRect,
+      groups,
+    };
+  }
+
+  /**
+   * 平板 180° 上下對坐決鬥模式（tabletop-180）：
+   * - 上半場透過 ctx.rotate(Math.PI) 繪製倒立 P2 4K（與 mapTabletopTouch 左右鏡像完全對齊）
+   * - 下半場繪製正向 P1 4K
+   * - 中央顯示緊湊橫條 MV 或發光專注分隔線
+   */
+  private renderTabletop180(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    p1Engine: GameEngine,
+    p2Engine: GameEngine,
+    settings: PlayerSettings,
+    songTimeMs: number,
+    visualNowMs: number,
+    dtSec: number,
+    extras?: RenderExtras
+  ): LayoutMetrics {
+    const isPortraitMobile = width < 680 && height > width;
+    const isCompactHeight = height < 520;
+    const midY = height / 2;
+
+    const stripH = settings.hideVideo
+      ? 22
+      : Math.max(58, Math.min(132, Math.round(height * 0.16)));
+    const videoRect = settings.hideVideo
+      ? { x: 0, y: Math.round(midY), w: 0, h: 0 }
+      : {
+          x: Math.round(width * 0.08),
+          y: Math.round(midY - stripH / 2),
+          w: Math.round(width * 0.84),
+          h: stripH,
+        };
+
+    const padX = Math.max(8, Math.round(width * 0.015));
+    const availW = Math.max(200, width - padX * 2);
+    const keyW = Math.floor(availW / 4);
+    const actualW = keyW * 4;
+    const startX = Math.round((width - actualW) / 2);
+
+    const halfTrackTop = Math.round(midY + stripH / 2 + 4);
+    const bottomPad = 10;
+    const availHalfH = Math.max(110, height - halfTrackTop - bottomPad);
+    const keyDeckHeight = Math.max(42, Math.min(70, Math.round(availHalfH * 0.24)));
+    const judgeY = height - bottomPad - keyDeckHeight;
+
+    const lanes: LaneGeometry[] = [];
+    for (let i = 0; i < 4; i++) {
+      lanes.push({
+        lane: i,
+        x: startX + i * keyW,
+        width: keyW,
+        isScratch: false,
+        isBlueKey: i === 1 || i === 2,
+        side: 'left',
+      });
+    }
+    const group: { x: number; w: number; side: 'left' | 'right' } = {
+      x: startX,
+      w: actualW,
+      side: 'left',
+    };
+
+    // 偵測 P1 / P2 判定觸發火花（P2 座標映回螢幕上半場並反轉粒子重力方向）
+    if (p1Engine.lastJudge && p1Engine.lastJudge.timestampMs !== this.lastJudgeId) {
+      this.lastJudgeId = p1Engine.lastJudge.timestampMs;
+      const lg = lanes[this.normalize4KLane(p1Engine.lastJudge.lane, p1Engine.chart.keyMode)];
+      if (lg && p1Engine.lastJudge.grade !== 'POOR') {
+        this.spawnHitBurst(lg.x, lg.width, judgeY, p1Engine.lastJudge.grade, false);
+      }
+    }
+    if (p2Engine.lastJudge && p2Engine.lastJudge.timestampMs !== this.lastJudgeIdP2) {
+      this.lastJudgeIdP2 = p2Engine.lastJudge.timestampMs;
+      const lg = lanes[this.normalize4KLane(p2Engine.lastJudge.lane, p2Engine.chart.keyMode)];
+      if (lg && p2Engine.lastJudge.grade !== 'POOR') {
+        const screenX = width - (lg.x + lg.width);
+        const screenJudgeY = height - judgeY;
+        this.spawnHitBurst(screenX, lg.width, screenJudgeY, p2Engine.lastJudge.grade, true);
+      }
+    }
+
+    // 半屏高度採適中下落速率維持清晰視讀
+    const pxPerMs = 0.2 * settings.hiSpeed;
+    const chronoState: ChronoState = extras?.chronoState ?? 'normal';
+
+    // 下半場：正向 P1 4K
+    this.drawPlayer4KField(
+      ctx,
+      p1Engine,
+      lanes,
+      group,
+      halfTrackTop,
+      judgeY,
+      keyDeckHeight,
+      settings,
+      songTimeMs,
+      visualNowMs,
+      pxPerMs,
+      'P1',
+      '#38bdf8',
+      ['1', '2', '3', '4'],
+      chronoState
+    );
+
+    // 上半場：旋轉 180° 繪製倒立 P2 4K
+    ctx.save();
+    ctx.translate(width, height);
+    ctx.rotate(Math.PI);
+    this.drawPlayer4KField(
+      ctx,
+      p2Engine,
+      lanes,
+      group,
+      halfTrackTop,
+      judgeY,
+      keyDeckHeight,
+      settings,
+      songTimeMs,
+      visualNowMs,
+      pxPerMs,
+      'P2',
+      '#fb7185',
+      ['1', '2', '3', '4'],
+      chronoState
+    );
+    ctx.restore();
+
+    // 中央緊湊橫條 MV 邊框或專注對決分隔線
+    ctx.save();
+    if (settings.hideVideo) {
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
+      ctx.fillRect(startX, midY - stripH / 2, actualW, stripH);
+
+      const divGrad = ctx.createLinearGradient(startX, midY, startX + actualW, midY);
+      divGrad.addColorStop(0, '#38bdf8');
+      divGrad.addColorStop(0.5, '#facc15');
+      divGrad.addColorStop(1, '#fb7185');
+      ctx.strokeStyle = divGrad;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(startX, midY);
+      ctx.lineTo(startX + actualW, midY);
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      this.roundRect(ctx, width / 2 - 48, midY - 10, 96, 20, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.75)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '800 10px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('180° DUEL', width / 2, midY + 0.5);
+    } else {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(videoRect.x, videoRect.y, videoRect.w, videoRect.h);
+    }
+    ctx.restore();
+
+    this.updateAndDrawParticles(ctx, dtSec);
+
+    return {
+      lanes,
+      judgeY,
+      trackTop: 0,
+      keyDeckHeight,
+      isPortraitMobile,
+      isCompactHeight,
+      videoRect,
+      groups: [group],
+    };
+  }
+
+  private normalize4KLane(lane: number, keyMode: KeyMode): number {
+    if (keyMode === '4k') {
+      return Math.max(0, Math.min(3, lane));
+    }
+    if (lane <= 0) return 0;
+    return Math.max(0, Math.min(3, Math.floor(((lane - 1) * 4) / 5)));
+  }
+
+  /**
+   * 繪製單側 4K 對戰場地（供 versus-split 左右雙場與 tabletop-180 上下對坐共用）
+   */
+  private drawPlayer4KField(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    lanes: LaneGeometry[],
+    grp: { x: number; w: number; side: 'left' | 'right' },
+    trackTop: number,
+    judgeY: number,
+    keyDeckHeight: number,
+    settings: PlayerSettings,
+    songTimeMs: number,
+    visualNowMs: number,
+    pxPerMs: number,
+    playerLabel: 'P1' | 'P2',
+    accentColor: string,
+    keyLabels: readonly [string, string, string, string],
+    chronoState: ChronoState
+  ): void {
+    const trackHeight = Math.max(40, judgeY - trackTop);
+    const isOverclock = chronoState === 'overclock';
+
+    // 1. 軌道背板與外框
+    ctx.save();
+    ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
+    ctx.fillRect(grp.x, trackTop, grp.w, trackHeight + keyDeckHeight);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(grp.x, trackTop, grp.w, trackHeight + keyDeckHeight);
+    ctx.restore();
+
+    // 2. 軌道分隔線與光柱
+    for (const lg of lanes) {
+      if (lg.isBlueKey) {
+        ctx.fillStyle =
+          playerLabel === 'P1' ? 'rgba(56, 189, 248, 0.07)' : 'rgba(244, 63, 94, 0.07)';
+        ctx.fillRect(lg.x, trackTop, lg.width, trackHeight);
+      }
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lg.x, trackTop);
+      ctx.lineTo(lg.x, judgeY);
+      ctx.stroke();
+
+      const isDown = Boolean(engine.lanePressed[lg.lane]);
+      const sinceFlash = visualNowMs - (engine.laneFlashTime[lg.lane] ?? -9999);
+      const beamAlpha = isDown ? 0.52 : Math.max(0, 0.4 * (1 - sinceFlash / 140));
+      if (beamAlpha > 0.01) {
+        const beamH = Math.min(trackHeight, 200);
+        const grad = ctx.createLinearGradient(0, judgeY, 0, judgeY - beamH);
+        const beamColor =
+          playerLabel === 'P1'
+            ? `rgba(56, 189, 248, ${beamAlpha})`
+            : `rgba(251, 113, 133, ${beamAlpha})`;
+        grad.addColorStop(0, beamColor);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(lg.x + 1, judgeY - beamH, lg.width - 2, beamH);
+      }
+    }
+
+    // 3. 小節線
+    const bpm = engine.chart.bpm || 128;
+    const beatMs = 60_000 / bpm;
+    const visibleMs = trackHeight / pxPerMs + 160;
+    const startBeat = Math.max(0, Math.floor((songTimeMs - 100) / beatMs));
+    const endBeat = Math.ceil((songTimeMs + visibleMs) / beatMs);
+    for (let b = startBeat; b <= endBeat; b++) {
+      const t = b * beatMs;
+      const y = judgeY - (t - songTimeMs) * pxPerMs;
+      if (y < trackTop || y > judgeY) continue;
+      const isMeasure = b % 4 === 0;
+      ctx.strokeStyle = isMeasure ? 'rgba(148, 163, 184, 0.34)' : 'rgba(148, 163, 184, 0.1)';
+      ctx.lineWidth = isMeasure ? 1.4 : 1;
+      ctx.beginPath();
+      ctx.moveTo(grp.x + 1, y);
+      ctx.lineTo(grp.x + grp.w - 1, y);
+      ctx.stroke();
+    }
+
+    // 4. 判定線
+    ctx.fillStyle =
+      playerLabel === 'P1' ? 'rgba(56, 189, 248, 0.28)' : 'rgba(244, 63, 94, 0.28)';
+    ctx.fillRect(grp.x + 1, judgeY - 6, grp.w - 2, 12);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(grp.x + 1, judgeY - 2.5, grp.w - 2, 5);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(grp.x + 2, judgeY - 1, grp.w - 4, 2);
+
+    // 5. 音符繪製（裁切至該玩家軌道）
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(grp.x, trackTop, grp.w, trackHeight + 14);
+    ctx.clip();
+
+    const noteH = trackHeight < 220 ? 12 : 14;
+    for (const note of engine.notes) {
+      if (note.state === 'hit') continue;
+      const mappedLane = this.normalize4KLane(note.lane, engine.chart.keyMode);
+      const lg = lanes[mappedLane];
+      if (!lg) continue;
+
+      const headY = judgeY - (note.timeMs - songTimeMs) * pxPerMs;
+      const tailY = note.endTimeMs
+        ? judgeY - (note.endTimeMs - songTimeMs) * pxPerMs
+        : headY;
+
+      if (tailY < trackTop - 26 && headY < trackTop - 26) continue;
+      if (headY > judgeY + 60 && tailY > judgeY + 60) continue;
+
+      const drawHeadY = note.state === 'holding' ? judgeY : headY;
+      const isMissed = note.state === 'missed';
+
+      if (note.endTimeMs && note.endTimeMs > note.timeMs) {
+        const bodyTop = Math.min(tailY, drawHeadY);
+        const bodyHeight = Math.max(4, drawHeadY - bodyTop);
+        const pad = 6;
+        ctx.fillStyle = isMissed
+          ? 'rgba(100,116,139,0.4)'
+          : lg.isBlueKey
+          ? playerLabel === 'P1'
+            ? 'rgba(14, 165, 233, 0.72)'
+            : 'rgba(244, 63, 94, 0.72)'
+          : 'rgba(203, 213, 225, 0.72)';
+        ctx.fillRect(lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight);
+      }
+
+      const nx = lg.x + 3;
+      const nw = lg.width - 6;
+      const ny = drawHeadY - noteH / 2;
+      if (isMissed) ctx.globalAlpha = 0.4;
+
+      if (lg.isBlueKey) {
+        ctx.fillStyle = playerLabel === 'P1' ? '#0ea5e9' : '#f43f5e';
+        ctx.fillRect(nx, ny, nw, noteH);
+        ctx.fillStyle = playerLabel === 'P1' ? '#0369a1' : '#9f1239';
+        ctx.fillRect(nx, ny + noteH - 3, nw, 3);
+      } else {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(nx, ny, nw, noteH);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(nx, ny + noteH - 3, nw, 3);
+      }
+
+      if (isOverclock && !isMissed) {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(nx, ny - 1, nw, 2.5);
+      }
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillRect(nx + 2, ny + 2, Math.max(2, nw - 4), 2.5);
+
+      if (isMissed) ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+
+    // 6. 底部 4K 按鍵盤
+    const deckTop = judgeY + 3;
+    const deckH = Math.max(24, keyDeckHeight - 5);
+    for (let i = 0; i < lanes.length; i++) {
+      const lg = lanes[i];
+      const pressed = Boolean(engine.lanePressed[lg.lane]);
+      const pad = 2.5;
+      const kx = lg.x + pad;
+      const kw = Math.max(8, lg.width - pad * 2);
+      const kh = Math.max(18, deckH - 6);
+      const ky = deckTop + (pressed ? 3 : 1);
+
+      ctx.fillStyle = lg.isBlueKey
+        ? pressed
+          ? accentColor
+          : playerLabel === 'P1'
+          ? '#162c49'
+          : '#3b1022'
+        : pressed
+        ? '#f1f5f9'
+        : '#273549';
+      this.roundRect(ctx, kx, ky, kw, kh, 5);
+      ctx.fill();
+      ctx.strokeStyle = pressed ? '#ffffff' : accentColor;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = pressed ? '#0f172a' : '#e2e8f0';
+      ctx.font = `700 ${lg.width >= 60 ? 13 : 11}px Orbitron, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(keyLabels[i] ?? '', kx + kw / 2, ky + kh * 0.58);
+    }
+
+    // 7. 頂部玩家分數列
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.fillRect(grp.x + 1, trackTop + 1, grp.w - 2, 24);
+    ctx.fillStyle = accentColor;
+    ctx.font = '800 11px Orbitron, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(playerLabel, grp.x + 7, trackTop + 13);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      `${engine.score.toLocaleString()}  ${engine.getAccuracy().toFixed(1)}%`,
+      grp.x + grp.w - 7,
+      trackTop + 13
+    );
+    ctx.restore();
+
+    // 8. 該玩家獨立判定與 Combo 顯示
+    const judge = engine.lastJudge;
+    if (judge) {
+      const elapsed = visualNowMs - judge.timestampMs;
+      if (elapsed <= 480) {
+        const alpha = elapsed > 310 ? Math.max(0, 1 - (elapsed - 310) / 170) : 1;
+        const popScale =
+          elapsed < 75 ? 0.85 + (elapsed / 75) * 0.22 : Math.max(1, 1.07 - (elapsed - 75) / 160);
+        const colors = JUDGE_COLORS[judge.grade];
+        const cx = grp.x + grp.w / 2;
+        const cy = trackTop + trackHeight * 0.55;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(popScale, popScale);
+        ctx.textAlign = 'center';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(2, 6, 23, 0.88)';
+
+        const displayGrade = judge.grade === 'P-GREAT' ? 'PERFECT' : judge.grade;
+        ctx.font = `900 ${grp.w < 180 ? 18 : 23}px Orbitron, sans-serif`;
+        ctx.strokeText(displayGrade, 0, 0);
+        ctx.fillStyle = colors.main;
+        ctx.fillText(displayGrade, 0, 0);
+
+        if (engine.combo >= 2) {
+          ctx.lineWidth = 3;
+          ctx.font = `900 ${grp.w < 180 ? 14 : 17}px Orbitron, sans-serif`;
+          ctx.strokeText(`${engine.combo} COMBO`, 0, 22);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillText(`${engine.combo} COMBO`, 0, 22);
+        }
+        ctx.restore();
+      }
+    }
   }
 
   private roundRect(

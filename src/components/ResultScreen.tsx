@@ -1,10 +1,37 @@
-import React from 'react';
-import { Award, Home, RotateCcw, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Award,
+  Check,
+  Copy,
+  Download,
+  Ghost,
+  Home,
+  Image as ImageIcon,
+  Link2,
+  Printer,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import { sharedAudioEngine } from '../audio/AudioEngine';
+import {
+  copyReceiptToClipboard,
+  generateReceiptDataUrl,
+  getRoastTitle,
+  shareOrDownloadReceipt,
+  type ReceiptOptions,
+} from '../social/ReceiptGenerator';
+import { encodeGhostChallenge, type GhostChallengePayload } from '../social/ShareCodec';
 import type { BestRecord, PlayResult } from '../types/game';
 
 interface ResultScreenProps {
   result: PlayResult;
   bestRecord?: BestRecord | null;
+  playerName?: string;
+  onUpdatePlayerName?: (name: string) => void;
+  activeGhost?: GhostChallengePayload | null;
   onRetry: () => void;
   onBackToSelect: () => void;
 }
@@ -19,13 +46,125 @@ const RANK_STYLE: Record<string, { color: string; glow: string }> = {
   F: { color: '#94a3b8', glow: 'rgba(148, 163, 184, 0.3)' },
 };
 
+const QUICK_TAUNTS = [
+  '這譜面我單手都過，敢不敢來戰？',
+  '這點手速就想贏我？回去再練十年！',
+  '連我都打成這樣，換你上場試試看！',
+  '1998 街機傳奇在此，不服來掃碼！',
+];
+
 export const ResultScreen: React.FC<ResultScreenProps> = ({
   result,
   bestRecord,
+  playerName = 'PLAYER',
+  onUpdatePlayerName,
+  activeGhost,
   onRetry,
   onBackToSelect,
 }) => {
   const rankMeta = RANK_STYLE[result.rank] ?? RANK_STYLE.F;
+  const roast = useMemo(() => getRoastTitle(result), [result]);
+
+  const [receiptName, setReceiptName] = useState(playerName || 'PLAYER');
+  const [tauntText, setTauntText] = useState(
+    result.cleared
+      ? '這譜面我單手都過，敢不敢來戰？'
+      : '這首超毒！我倒在半路了，換你幫我報仇！'
+  );
+  const [receiptDataUrl, setReceiptDataUrl] = useState<string>('');
+  const [challengeUrl, setChallengeUrl] = useState<string>('');
+  const [receiptBusy, setReceiptBusy] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string>('');
+
+  const showFeedback = (msg: string) => {
+    setShareFeedback(msg);
+    window.setTimeout(() => setShareFeedback(''), 3200);
+  };
+
+  const buildGhostChallengeUrl = async (name: string, taunt: string): Promise<string> => {
+    const hash = await encodeGhostChallenge({
+      chartId: result.chartId,
+      playerName: name.trim() || 'PLAYER',
+      score: result.score,
+      accuracy: result.accuracy,
+      rank: result.rank,
+      gaugeMode: result.gaugeMode,
+      cleared: result.cleared,
+      failProgress: result.failedOut ? result.failProgress : undefined,
+      taunt: taunt.trim() || '敢不敢來挑戰我的紀錄？',
+      scoreBuckets:
+        result.scoreBuckets && result.scoreBuckets.length > 0
+          ? result.scoreBuckets
+          : [Math.min(100, Math.round((result.score / 1_000_000) * 100))],
+    });
+    return `${window.location.origin}${window.location.pathname}${hash}`;
+  };
+
+  const buildReceiptOptions = (url: string): ReceiptOptions => ({
+    playerName: receiptName.trim() || 'PLAYER',
+    taunt: tauntText.trim() || undefined,
+    challengeUrl: url,
+    coopBlameText: result.coopReport?.headline,
+  });
+
+  const handlePrintReceipt = async () => {
+    setReceiptBusy(true);
+    try {
+      sharedAudioEngine.ensureContext();
+      sharedAudioEngine.playReceiptPrint();
+      const trimmedName = receiptName.trim() || 'PLAYER';
+      if (trimmedName !== playerName) {
+        onUpdatePlayerName?.(trimmedName);
+      }
+      const url = await buildGhostChallengeUrl(trimmedName, tauntText);
+      setChallengeUrl(url);
+      const dataUrl = generateReceiptDataUrl(result, buildReceiptOptions(url));
+      setReceiptDataUrl(dataUrl);
+      showFeedback('1998 毒舌街機收據列印完成！');
+    } catch (err) {
+      console.error(err);
+      showFeedback('收據產生失敗，請稍後再試');
+    } finally {
+      setReceiptBusy(false);
+    }
+  };
+
+  const handleShareOrDownload = async () => {
+    try {
+      const url = await buildGhostChallengeUrl(receiptName, tauntText);
+      setChallengeUrl(url);
+      const action = await shareOrDownloadReceipt(result, {
+        ...buildReceiptOptions(url),
+        preferredAction: 'auto',
+      });
+      if (action === 'shared') showFeedback('已開啟系統分享選單！');
+      else if (action === 'downloaded') showFeedback('已下載 9:16 毒舌收據 PNG！');
+      else if (action === 'copied') showFeedback('已複製收據圖片至剪貼簿！');
+    } catch {
+      showFeedback('分享或下載失敗，請嘗試長按圖片儲存');
+    }
+  };
+
+  const handleCopyImage = async () => {
+    const url = await buildGhostChallengeUrl(receiptName, tauntText);
+    setChallengeUrl(url);
+    const ok = await copyReceiptToClipboard(result, buildReceiptOptions(url));
+    showFeedback(ok ? '已複製收據 PNG 至剪貼簿，可直接貼上給朋友！' : '此瀏覽器不支援直接複製圖片，請改用下載 PNG');
+  };
+
+  const handleCopyChallengeLink = async () => {
+    try {
+      const url = await buildGhostChallengeUrl(receiptName, tauntText);
+      setChallengeUrl(url);
+      await navigator.clipboard.writeText(url);
+      showFeedback('已複製幽靈戰書連結 (#vs=...)，快傳給朋友下戰帖！');
+    } catch {
+      showFeedback('剪貼簿複製失敗，請手動複製下方戰書網址');
+    }
+  };
+
+  const ghostMatchesThisChart = Boolean(activeGhost && activeGhost.chartId === result.chartId);
+  const ghostDiffFinal = activeGhost ? result.score - activeGhost.score : 0;
 
   // 建立 Groove Graph 折線路徑
   const graphW = 460;
@@ -158,6 +297,197 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             </div>
           </div>
         </div>
+
+        {/* #3 幽靈戰書對戰結果橫幅 */}
+        {ghostMatchesThisChart && activeGhost && (
+          <div
+            style={{
+              marginBottom: 16,
+              padding: '12px 16px',
+              borderRadius: 14,
+              background:
+                ghostDiffFinal >= 0
+                  ? 'linear-gradient(135deg, rgba(16,185,129,0.22), rgba(15,23,42,0.88))'
+                  : 'linear-gradient(135deg, rgba(244,63,94,0.22), rgba(15,23,42,0.88))',
+              border: `1.5px solid ${ghostDiffFinal >= 0 ? 'rgba(52,211,153,0.6)' : 'rgba(244,63,94,0.6)'}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Ghost size={22} color={ghostDiffFinal >= 0 ? '#34d399' : '#fb7185'} />
+              <div>
+                <div className="font-display" style={{ fontSize: 15, fontWeight: 800, color: ghostDiffFinal >= 0 ? '#6ee7b7' : '#fda4af' }}>
+                  {ghostDiffFinal >= 0
+                    ? `幽靈討伐成功！你擊敗了 ${activeGhost.playerName} (+${ghostDiffFinal.toLocaleString()} 分)`
+                    : `惜敗給 ${activeGhost.playerName} 的幽靈（落後 ${Math.abs(ghostDiffFinal).toLocaleString()} 分）`}
+                </div>
+                <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
+                  對手紀錄：{activeGhost.rank} • {activeGhost.score.toLocaleString()}（{activeGhost.accuracy.toFixed(1)}%）—「{activeGhost.taunt}」
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* #5 2P 協力戰犯報告橫幅 */}
+        {result.coopReport && (
+          <div
+            style={{
+              marginBottom: 18,
+              padding: '16px 18px',
+              borderRadius: 14,
+              background: 'linear-gradient(135deg, rgba(244,63,94,0.2), rgba(56,189,248,0.14))',
+              border: '1.5px solid rgba(251, 113, 133, 0.58)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Users size={20} color="#fb7185" />
+                <span className="font-display" style={{ fontSize: 14, fontWeight: 800, color: '#fda4af' }}>
+                  2P CO-OP BLAME REPORT // 雙人協力戰犯鑑定
+                </span>
+              </div>
+              <span
+                className="badge"
+                style={{
+                  background:
+                    result.coopReport.culprit === 'TIE'
+                      ? 'rgba(56,189,248,0.24)'
+                      : 'rgba(244,63,94,0.28)',
+                  color: result.coopReport.culprit === 'TIE' ? '#7dd3fc' : '#fecdd3',
+                }}
+              >
+                {result.coopReport.culprit === 'TIE'
+                  ? '平手無戰犯'
+                  : `頭號戰犯：${result.coopReport.culprit}`}
+              </span>
+            </div>
+
+            <div style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>
+              {result.coopReport.headline}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(15,23,42,0.78)',
+                  border: `1px solid ${
+                    result.coopReport.culprit === 'P1' ? 'rgba(244,63,94,0.7)' : 'rgba(56,189,248,0.35)'
+                  }`,
+                }}
+              >
+                <div className="font-display" style={{ fontSize: 12, color: '#38bdf8', fontWeight: 800 }}>
+                  P1（左半邊）{result.coopReport.culprit === 'P1' ? '🔥 頭號戰犯' : ''}
+                </div>
+                <div style={{ fontSize: 13, color: '#e2e8f0', marginTop: 4 }}>
+                  PERFECT <strong>{result.coopReport.p1Perfects}</strong> • 命中 <strong>{result.coopReport.p1Hits}</strong> • 失誤 <strong style={{ color: '#fb7185' }}>{result.coopReport.p1Misses}</strong>
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(15,23,42,0.78)',
+                  border: `1px solid ${
+                    result.coopReport.culprit === 'P2' ? 'rgba(244,63,94,0.7)' : 'rgba(244,114,182,0.35)'
+                  }`,
+                }}
+              >
+                <div className="font-display" style={{ fontSize: 12, color: '#f472b6', fontWeight: 800 }}>
+                  P2（右半邊）{result.coopReport.culprit === 'P2' ? '🔥 頭號戰犯' : ''}
+                </div>
+                <div style={{ fontSize: 13, color: '#e2e8f0', marginTop: 4 }}>
+                  PERFECT <strong>{result.coopReport.p2Perfects}</strong> • 命中 <strong>{result.coopReport.p2Hits}</strong> • 失誤 <strong style={{ color: '#fb7185' }}>{result.coopReport.p2Misses}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* #5 2P PK 勝負獎盃橫幅 */}
+        {result.versusResult && (
+          <div
+            style={{
+              marginBottom: 18,
+              padding: '16px 18px',
+              borderRadius: 14,
+              background: 'linear-gradient(135deg, rgba(250,204,21,0.22), rgba(56,189,248,0.16), rgba(244,63,94,0.18))',
+              border: '1.5px solid rgba(250, 204, 21, 0.65)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Trophy size={26} color="#facc15" />
+                <div>
+                  <div className="font-display" style={{ fontSize: 12, color: '#fde047', letterSpacing: '0.12em' }}>
+                    2P VERSUS DUEL RESULT
+                  </div>
+                  <div className="font-display" style={{ fontSize: 22, fontWeight: 900, color: '#fff' }}>
+                    {result.versusResult.winner === 'TIE'
+                      ? '平手對決 // DRAW!'
+                      : `${result.versusResult.winner} 獲得勝利 // WINNER!`}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.82)',
+                  border: `1.5px solid ${
+                    result.versusResult.winner === 'P1' ? '#facc15' : 'rgba(56,189,248,0.35)'
+                  }`,
+                }}
+              >
+                <div className="font-display" style={{ fontSize: 12, color: '#38bdf8', fontWeight: 800 }}>
+                  PLAYER 1 {result.versusResult.winner === 'P1' ? '👑 CHAMPION' : ''}
+                </div>
+                <div className="font-display" style={{ fontSize: 24, color: '#f8fafc', marginTop: 4 }}>
+                  {result.versusResult.p1Score.toLocaleString()}
+                </div>
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  準確率：{result.versusResult.p1Accuracy.toFixed(2)}%
+                </div>
+              </div>
+
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: 'rgba(15,23,42,0.82)',
+                  border: `1.5px solid ${
+                    result.versusResult.winner === 'P2' ? '#facc15' : 'rgba(244,63,94,0.35)'
+                  }`,
+                }}
+              >
+                <div className="font-display" style={{ fontSize: 12, color: '#fb7185', fontWeight: 800 }}>
+                  PLAYER 2 {result.versusResult.winner === 'P2' ? '👑 CHAMPION' : ''}
+                </div>
+                <div className="font-display" style={{ fontSize: 24, color: '#f8fafc', marginTop: 4 }}>
+                  {result.versusResult.p2Score.toLocaleString()}
+                </div>
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  準確率：{result.versusResult.p2Accuracy.toFixed(2)}%
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* 主統計區域 */}
         <div className="result-grid">
@@ -375,6 +705,201 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               平均時序偏移：{result.avgDeltaMs >= 0 ? `+${result.avgDeltaMs}` : result.avgDeltaMs} ms（若持續偏早/偏晚可至設定調整 Audio Offset）
             </div>
           </div>
+        </div>
+
+        {/* #3 列印 1998 毒舌街機收據 & 幽靈戰書專區 */}
+        <div
+          style={{
+            marginTop: 22,
+            padding: 18,
+            borderRadius: 16,
+            background: 'linear-gradient(135deg, rgba(15,23,42,0.86), rgba(30,27,75,0.68))',
+            border: '1.5px solid rgba(250, 204, 21, 0.35)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Printer size={18} color="#facc15" />
+              <span className="font-display" style={{ fontSize: 15, fontWeight: 800, color: '#fef08a' }}>
+                1998 毒舌街機收據 & 幽靈戰書 (#vs= QR)
+              </span>
+            </div>
+            <span className="badge" style={{ background: 'rgba(250,204,21,0.18)', color: '#fde047' }}>
+              稱號：{roast.title}
+            </span>
+          </div>
+
+          <div style={{ fontSize: 12.5, color: '#cbd5e1' }}>
+            「{roast.subtitle}」— 印出 9:16 復古感熱紙毒舌收據並內嵌你的幽靈分數曲線 QR Code，朋友掃碼即可即時跟你的紀錄競速！
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 0.65fr) 1.35fr', gap: 10 }}>
+            <label style={{ fontSize: 12 }}>
+              <div style={{ color: '#94a3b8', marginBottom: 4 }}>收據署名暱稱</div>
+              <input
+                type="text"
+                maxLength={20}
+                value={receiptName}
+                onChange={(e) => {
+                  setReceiptName(e.target.value);
+                  setChallengeUrl('');
+                }}
+                placeholder="PLAYER"
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: '#0f172a',
+                  border: '1px solid rgba(148,163,184,0.32)',
+                  color: '#f8fafc',
+                  fontSize: 13,
+                }}
+              />
+            </label>
+            <label style={{ fontSize: 12 }}>
+              <div style={{ color: '#94a3b8', marginBottom: 4 }}>給對手的挑釁嗆聲台詞</div>
+              <input
+                type="text"
+                maxLength={60}
+                value={tauntText}
+                onChange={(e) => {
+                  setTauntText(e.target.value);
+                  setChallengeUrl('');
+                }}
+                placeholder="輸入一句欠揍的挑釁台詞..."
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: '#0f172a',
+                  border: '1px solid rgba(148,163,184,0.32)',
+                  color: '#f8fafc',
+                  fontSize: 13,
+                }}
+              />
+            </label>
+          </div>
+
+          {/* 快速嗆聲範本 */}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {QUICK_TAUNTS.map((qt) => (
+              <button
+                key={qt}
+                type="button"
+                className="neon-btn neon-btn-ghost"
+                style={{ padding: '4px 9px', fontSize: 11 }}
+                onClick={() => {
+                  setTauntText(qt);
+                  setChallengeUrl('');
+                }}
+              >
+                {qt}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              className="neon-btn neon-btn-primary"
+              style={{ padding: '10px 18px', fontSize: 14 }}
+              disabled={receiptBusy}
+              onClick={() => void handlePrintReceipt()}
+            >
+              <Printer size={16} /> {receiptBusy ? '正在列印收據...' : '列印毒舌收據 & 產生幽靈戰書'}
+            </button>
+            <button
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '10px 14px', fontSize: 13 }}
+              onClick={() => void handleCopyChallengeLink()}
+            >
+              <Link2 size={15} /> 直接複製幽靈戰書連結 (#vs=...)
+            </button>
+            {shareFeedback && (
+              <span style={{ fontSize: 12, color: '#34d399', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Check size={14} /> {shareFeedback}
+              </span>
+            )}
+          </div>
+
+          {receiptDataUrl && (
+            <div
+              style={{
+                display: 'flex',
+                gap: 18,
+                flexWrap: 'wrap',
+                alignItems: 'flex-start',
+                paddingTop: 10,
+                borderTop: '1px solid rgba(148,163,184,0.18)',
+              }}
+            >
+              <div
+                style={{
+                  width: 240,
+                  borderRadius: 10,
+                  overflow: 'hidden',
+                  boxShadow: '0 14px 36px rgba(0,0,0,0.65)',
+                  border: '1px solid rgba(250,204,21,0.35)',
+                  flexShrink: 0,
+                }}
+              >
+                <img
+                  src={receiptDataUrl}
+                  alt="1998 毒舌街機收據預覽"
+                  style={{ width: '100%', height: 'auto', display: 'block' }}
+                />
+              </div>
+
+              <div style={{ flex: 1, minWidth: 230, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="font-display" style={{ fontSize: 13, color: '#fef08a', fontWeight: 700 }}>
+                  RECEIPT READY // 9:16 感熱紙已出紙
+                </div>
+                <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.55 }}>
+                  底部已內建你的幽靈戰書 QR Code！發到 IG 限動、Line 或 Discord，朋友掃碼就會直接挑戰你的分數與陣亡點！
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    className="neon-btn neon-btn-primary"
+                    onClick={() => void handleShareOrDownload()}
+                  >
+                    <Share2 size={15} /> <Download size={15} /> 分享 / 下載收據 PNG
+                  </button>
+                  <button
+                    className="neon-btn"
+                    onClick={() => void handleCopyImage()}
+                  >
+                    <ImageIcon size={15} /> 複製收據圖片到剪貼簿
+                  </button>
+                  <button
+                    className="neon-btn neon-btn-ghost"
+                    onClick={() => void handleCopyChallengeLink()}
+                  >
+                    <Copy size={15} /> 複製幽靈戰書連結 (#vs=...)
+                  </button>
+                </div>
+
+                {challengeUrl && (
+                  <input
+                    readOnly
+                    value={challengeUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    style={{
+                      width: '100%',
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: '#020617',
+                      border: '1px solid rgba(56,189,248,0.28)',
+                      color: '#7dd3fc',
+                      fontSize: 11,
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 底部操作按鈕 */}

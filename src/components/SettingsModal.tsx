@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, RotateCcw, Sliders, Volume2, X } from 'lucide-react';
+import { Keyboard, RotateCcw, Sliders, Smartphone, Sparkles, User, Volume2, X } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
+import { TurntableController, type GyroPermissionStatus } from '../input/TurntableController';
 import {
   CLASSIC_BM98_KEY_BINDINGS,
   DEFAULT_KEY_BINDINGS_FLAT,
   DEFAULT_SETTINGS,
   formatKeyCode,
   type GaugeMode,
+  type HarmonicInstrument,
   type JudgeTimingPreset,
+  type PartyMode,
   type PlayerSettings,
 } from '../types/game';
 
@@ -31,6 +34,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // 延遲校正小工具 (Offset Wizard)
   const [calibrating, setCalibrating] = useState(false);
   const [calibDeltas, setCalibDeltas] = useState<number[]>([]);
+  const [gyroStatus, setGyroStatus] = useState<GyroPermissionStatus | null>(null);
   const lastBeatRef = useRef<number>(0);
   const beatTimerRef = useRef<number | null>(null);
 
@@ -155,6 +159,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#38bdf8', fontWeight: 700 }}>
               <Volume2 size={16} /> 視覺與音訊同步
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginBottom: 6 }}>
+                <User size={14} color="#facc15" />
+                <span>玩家暱稱（用於毒舌街機收據 & 幽靈戰書）</span>
+              </div>
+              <input
+                type="text"
+                maxLength={20}
+                value={settings.playerName}
+                placeholder="PLAYER"
+                onChange={(e) => update('playerName', e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: '#0f172a',
+                  border: '1px solid rgba(250,204,21,0.35)',
+                  color: '#f8fafc',
+                  fontSize: 13,
+                }}
+              />
             </div>
 
             <div>
@@ -387,6 +414,155 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
                 顯示 FAST / SLOW
               </label>
+            </div>
+
+            {/* 驚喜玩法與互動開關 */}
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.72)',
+                border: '1px solid rgba(244, 63, 94, 0.28)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#fda4af', fontWeight: 700, fontSize: 13 }}>
+                <Sparkles size={15} /> 驚喜玩法與感測控制
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <label style={{ fontSize: 12 }}>
+                  <div style={{ color: '#94a3b8', marginBottom: 4 }}>同機派對模式</div>
+                  <select
+                    value={settings.partyMode}
+                    onChange={(e) => update('partyMode', e.target.value as PartyMode)}
+                    style={{
+                      width: '100%',
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: '#0f172a',
+                      border: '1px solid rgba(148,163,184,0.3)',
+                      color: '#f8fafc',
+                      fontSize: 12,
+                    }}
+                  >
+                    <option value="solo">單人遊玩</option>
+                    <option value="coop-2p">2P 協力（結算揪戰犯）</option>
+                    <option value="versus-split">2P 左右分割 4K PK</option>
+                    <option value="tabletop-180">平板 180° 上下對坐</option>
+                  </select>
+                </label>
+
+                <label style={{ fontSize: 12 }}>
+                  <div style={{ color: '#94a3b8', marginBottom: 4 }}>和聲鍵音合成器</div>
+                  <select
+                    value={settings.harmonicInstrument}
+                    onChange={(e) => update('harmonicInstrument', e.target.value as HarmonicInstrument)}
+                    style={{
+                      width: '100%',
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: '#0f172a',
+                      border: '1px solid rgba(148,163,184,0.3)',
+                      color: '#f8fafc',
+                      fontSize: 12,
+                    }}
+                  >
+                    <option value="off">關閉（預設電子音）</option>
+                    <option value="piano">平台鋼琴 (Grand Piano)</option>
+                    <option value="eurobeat">90s Eurobeat Synth</option>
+                    <option value="chiptune">復古 8-bit Chiptune</option>
+                  </select>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, fontSize: 12.5 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.arcadeCabinetMode}
+                    onChange={(e) => update('arcadeCabinetMode', e.target.checked)}
+                  />
+                  1998 投幣 CRT 機台模式（含掃描線與失誤 VHS 雜訊）
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.mvBridgeEnabled}
+                    onChange={(e) => update('mvBridgeEnabled', e.target.checked)}
+                  />
+                  MV 破牆音符（雙側夾影片時跨螢幕飛越重拍）
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.chronoWarpEnabled}
+                    onChange={(e) => update('chronoWarpEnabled', e.target.checked)}
+                  />
+                  時間扭曲雙刃劍（Q 鍵 0.75x 子彈時間 / E 鍵 1.25x 超頻暴走）
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.wheelScratchEnabled}
+                    onChange={(e) => update('wheelScratchEnabled', e.target.checked)}
+                  />
+                  滑鼠滾輪雙向 DJ 搓盤（5K+S 適用）
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.gyroScratchEnabled}
+                    onChange={async (e) => {
+                      const nextVal = e.target.checked;
+                      update('gyroScratchEnabled', nextVal);
+                      if (nextVal) {
+                        const st = await TurntableController.requestGyroPermission();
+                        setGyroStatus(st);
+                      }
+                    }}
+                  />
+                  手機甩機陀螺儀搓盤（iPhone / 行動裝置）
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingTop: 2 }}>
+                <button
+                  type="button"
+                  className="neon-btn neon-btn-ghost"
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                  onClick={async () => {
+                    const st = await TurntableController.requestGyroPermission();
+                    setGyroStatus(st);
+                    if (st === 'granted') {
+                      update('gyroScratchEnabled', true);
+                    }
+                  }}
+                >
+                  <Smartphone size={13} /> 請求 iOS 陀螺儀授權
+                </button>
+                {gyroStatus && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      color:
+                        gyroStatus === 'granted'
+                          ? '#34d399'
+                          : gyroStatus === 'denied'
+                          ? '#fb7185'
+                          : '#94a3b8',
+                    }}
+                  >
+                    {gyroStatus === 'granted'
+                      ? '已取得陀螺儀授權！'
+                      : gyroStatus === 'denied'
+                      ? '權限遭拒，請於瀏覽器設定開啟動作感測'
+                      : '此瀏覽器不需額外授權或不支援陀螺儀'}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 

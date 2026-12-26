@@ -1,4 +1,8 @@
 import type { BgmEvent } from '../types/chart';
+import {
+  sharedHarmonicSynth,
+  type HarmonicNotePlayParams,
+} from './HarmonicKeysoundSynth';
 
 export interface AudioClockState {
   isPlaying: boolean;
@@ -16,6 +20,7 @@ export interface AudioClockState {
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private chronoFilter: BiquadFilterNode | null = null;
   private hitsoundGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
 
@@ -56,6 +61,11 @@ export class AudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.masterVolume;
 
+      this.chronoFilter = this.ctx.createBiquadFilter();
+      this.chronoFilter.type = 'lowpass';
+      this.chronoFilter.frequency.value = this.playbackRate < 0.95 ? 1600 : 22000;
+      this.chronoFilter.Q.value = 0.7;
+
       this.hitsoundGain = this.ctx.createGain();
       this.hitsoundGain.gain.value = this.hitsoundVolume;
 
@@ -63,11 +73,13 @@ export class AudioEngine {
       this.analyser.fftSize = 256;
       this.analyser.smoothingTimeConstant = 0.8;
 
-      this.masterGain.connect(this.analyser);
+      this.masterGain.connect(this.chronoFilter);
+      this.chronoFilter.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
       this.hitsoundGain.connect(this.ctx.destination);
 
       this.buildBuiltinHitsounds();
+      sharedHarmonicSynth.warmup(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -175,7 +187,8 @@ export class AudioEngine {
     const ctx = this.ensureContext();
     this.stopSourcesOnly();
 
-    this.playbackRate = rate;
+    this.playbackRate = Math.max(0.5, Math.min(2.0, Number.isFinite(rate) ? rate : 1.0));
+    this.applyChronoFilter(this.playbackRate);
     const initialSongMs = startOffsetMs - leadInMs;
     this.pausedAtMs = initialSongMs;
     this.startCtxTime = ctx.currentTime - initialSongMs / (1000 * this.playbackRate);
@@ -183,6 +196,59 @@ export class AudioEngine {
     this.paused = false;
 
     this.schedulePlaybackFrom(initialSongMs);
+  }
+
+  /**
+   * 動態切換播放倍率（支援 0.75x 子彈時間 / 1.0x 正常 / 1.25x 超頻）：
+   * - 即時重錨 startCtxTime 確保歌曲時鐘零跳拍
+   * - 同步更新 mainSource.playbackRate 與外部 videoElement.playbackRate
+   * - 當 rate < 0.95 啟用 1600Hz 低通濾波營造水下慢動作音場，恢復時拉回 22000Hz
+   */
+  public setPlaybackRate(rate: number): void {
+    const nextRate = Math.max(0.5, Math.min(2.0, Number.isFinite(rate) ? rate : 1.0));
+    const prevRate = this.playbackRate;
+
+    if (this.ctx && this.playing) {
+      const nowSongMs = this.getCurrentTimeMs();
+      this.playbackRate = nextRate;
+      this.startCtxTime = this.ctx.currentTime - nowSongMs / (1000 * nextRate);
+
+      if (this.mainSource) {
+        if (nowSongMs < 0) {
+          // 尚在 Lead-in 階段尚未起播，重新排程主音軌起點以精準對齊新倍率
+          this.stopSourcesOnly();
+          this.schedulePlaybackFrom(nowSongMs);
+        } else {
+          this.mainSource.playbackRate.setValueAtTime(nextRate, this.ctx.currentTime);
+        }
+      }
+    } else {
+      this.playbackRate = nextRate;
+    }
+
+    if (this.videoElement && Math.abs(this.videoElement.playbackRate - nextRate) > 0.005) {
+      try {
+        this.videoElement.playbackRate = nextRate;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (prevRate !== nextRate || this.chronoFilter) {
+      this.applyChronoFilter(nextRate);
+    }
+  }
+
+  public getPlaybackRate(): number {
+    return this.playbackRate;
+  }
+
+  private applyChronoFilter(rate: number): void {
+    if (!this.chronoFilter || !this.ctx) return;
+    const targetFreq = rate < 0.95 ? 1600 : 22000;
+    const now = this.ctx.currentTime;
+    this.chronoFilter.frequency.cancelScheduledValues(now);
+    this.chronoFilter.frequency.setTargetAtTime(targetFreq, now, 0.04);
   }
 
   public pause(): void {
@@ -209,10 +275,13 @@ export class AudioEngine {
     this.playing = false;
     this.paused = false;
     this.pausedAtMs = 0;
+    this.playbackRate = 1.0;
+    this.applyChronoFilter(1.0);
     this.stopSourcesOnly();
     if (this.videoElement) {
       this.videoElement.pause();
       try {
+        this.videoElement.playbackRate = 1.0;
         this.videoElement.currentTime = 0;
       } catch {
         // ignore
@@ -278,6 +347,14 @@ export class AudioEngine {
       return;
     }
 
+    if (Math.abs(videoEl.playbackRate - this.playbackRate) > 0.01) {
+      try {
+        videoEl.playbackRate = this.playbackRate;
+      } catch {
+        // ignore
+      }
+    }
+
     // 漂移超過 40ms 時做校正，避免頻繁 seek 造成畫面頓挫
     const drift = Math.abs(videoEl.currentTime - targetSec);
     if (drift > 0.045 && videoEl.readyState >= 2) {
@@ -311,6 +388,37 @@ export class AudioEngine {
     src.buffer = buf;
     src.connect(this.hitsoundGain);
     src.start(0);
+  }
+
+  public playHarmonicNote(params: HarmonicNotePlayParams): void {
+    if (params.instrument === 'off') return;
+    const ctx = this.ensureContext();
+    const dest = this.hitsoundGain ?? ctx.destination;
+    sharedHarmonicSynth.playNote(ctx, dest, params);
+  }
+
+  public playVinylScratchDirectional(dir: 1 | -1 = 1): void {
+    const ctx = this.ensureContext();
+    const dest = this.hitsoundGain ?? ctx.destination;
+    sharedHarmonicSynth.playVinylScratch(ctx, dest, dir);
+  }
+
+  public playCoinDrop(): void {
+    const ctx = this.ensureContext();
+    const dest = this.masterGain ?? ctx.destination;
+    sharedHarmonicSynth.playCoinDropSound(ctx, dest);
+  }
+
+  public playCrtPowerOn(): void {
+    const ctx = this.ensureContext();
+    const dest = this.masterGain ?? ctx.destination;
+    sharedHarmonicSynth.playCrtPowerOnSound(ctx, dest);
+  }
+
+  public playReceiptPrint(): void {
+    const ctx = this.ensureContext();
+    const dest = this.masterGain ?? ctx.destination;
+    sharedHarmonicSynth.playReceiptPrintSound(ctx, dest);
   }
 
   public playMetronomeTick(accent = false): void {

@@ -1,26 +1,43 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
   Columns2,
   Eye,
   EyeOff,
+  Flame,
+  Ghost,
   PanelLeft,
   Pause,
   Play,
   RotateCcw,
   ShieldAlert,
   Sliders,
+  Snowflake,
   XCircle,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
 import { YouTubePlayerController, type YouTubePlayerStatus } from '../audio/YouTubeClock';
-import { CanvasRenderer, type LayoutMetrics } from '../engine/CanvasRenderer';
+import { CanvasRenderer, type LayoutMetrics, type RenderExtras } from '../engine/CanvasRenderer';
+import {
+  ChronoWarpController,
+  type ChronoState,
+  type ChronoWarpMode,
+} from '../engine/ChronoWarpController';
+import {
+  CoopTracker,
+  getVersusKeyToPlayerLane,
+  mapTabletopTouch,
+} from '../engine/CoopPartyManager';
+import { assignCrossBridgeOrigins } from '../engine/CrossNotePlanner';
 import { GameEngine } from '../engine/GameEngine';
 import { ProceduralBga } from '../engine/ProceduralBga';
-import type { LayoutMode, PulseChart } from '../types/chart';
-import type { PlayerSettings, PlayResult } from '../types/game';
+import { TurntableController } from '../input/TurntableController';
+import type { GhostChallengePayload } from '../social/ShareCodec';
+import type { ChartNote, LayoutMode, PulseChart } from '../types/chart';
+import type { JudgeGrade, PlayerSettings, PlayResult } from '../types/game';
+import { ArcadeCabinetOverlay } from './ArcadeCabinetOverlay';
 
 interface GameplayScreenProps {
   chart: PulseChart;
@@ -30,6 +47,7 @@ interface GameplayScreenProps {
   onComplete: (result: PlayResult) => void;
   onExit: () => void;
   startFromMs?: number;
+  activeGhost?: GhostChallengePayload | null;
 }
 
 interface HudSnapshot {
@@ -44,6 +62,31 @@ interface HudSnapshot {
   progress: number;
   currentTimeMs: number;
   fps: number;
+  chronoEnergy: number;
+  chronoState: ChronoState;
+  chronoCanActivate: boolean;
+}
+
+function normalizeChartTo4K(chart: PulseChart): PulseChart {
+  if (chart.keyMode === '4k') return chart;
+  const seen = new Set<string>();
+  const mappedNotes: ChartNote[] = [];
+  for (const n of chart.notes) {
+    const lane4 =
+      n.lane <= 0 ? 0 : Math.max(0, Math.min(3, Math.floor(((n.lane - 1) * 4) / 5)));
+    const key = `${lane4}@${Math.round(n.timeMs / 20)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mappedNotes.push({
+      ...n,
+      lane: lane4,
+    });
+  }
+  return {
+    ...chart,
+    keyMode: '4k',
+    notes: mappedNotes,
+  };
 }
 
 export const GameplayScreen: React.FC<GameplayScreenProps> = ({
@@ -54,6 +97,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   onComplete,
   onExit,
   startFromMs = 0,
+  activeGhost = null,
 }) => {
   const trackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgaCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -62,6 +106,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const ytCtrlRef = useRef<YouTubePlayerController | null>(null);
 
   const engineRef = useRef<GameEngine | null>(null);
+  const engineP2Ref = useRef<GameEngine | null>(null);
+  const coopTrackerRef = useRef<CoopTracker | null>(null);
+  const crossOriginsRef = useRef<Map<string, number> | undefined>(undefined);
+  const chronoRef = useRef<ChronoWarpController>(new ChronoWarpController());
   const rendererRef = useRef<CanvasRenderer>(new CanvasRenderer());
   const proceduralBgaRef = useRef<ProceduralBga>(new ProceduralBga());
   const bmsImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -69,6 +117,53 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  const partyMode = settings.partyMode;
+  const isVersusMode = partyMode === 'versus-split' || partyMode === 'tabletop-180';
+  const isTabletop180 = partyMode === 'tabletop-180';
+
+  const effectiveGhost =
+    activeGhost &&
+    !isVersusMode &&
+    (activeGhost.chartId === chart.id ||
+      (chart.youtubeVideoId && activeGhost.chartId.includes(chart.youtubeVideoId)))
+      ? activeGhost
+      : null;
+  const effectiveGhostRef = useRef<GhostChallengePayload | null>(effectiveGhost);
+  effectiveGhostRef.current = effectiveGhost;
+
+  // #2 1998 投幣 CRT 機台狀態
+  const [coinInserted, setCoinInserted] = useState<boolean>(() => !settings.arcadeCabinetMode);
+  const [glitchTrigger, setGlitchTrigger] = useState<number>(0);
+  const arcadeReady = !settings.arcadeCabinetMode || coinInserted;
+
+  // #3 幽靈戰書嗆聲氣泡狀態
+  const [ghostTauntBubble, setGhostTauntBubble] = useState<string | null>(null);
+  const ghostBubbleTimerRef = useRef<number | null>(null);
+  const ghostIntroShownRef = useRef(false);
+  const ghostPassedTombRef = useRef(false);
+  const ghostOvertakeShownRef = useRef(false);
+  const prevGhostDiffRef = useRef<number | null>(null);
+  const prevBadPoorCountRef = useRef<number>(0);
+
+  const showGhostBubble = useCallback((msg: string) => {
+    setGhostTauntBubble(msg);
+    if (ghostBubbleTimerRef.current !== null) {
+      window.clearTimeout(ghostBubbleTimerRef.current);
+    }
+    ghostBubbleTimerRef.current = window.setTimeout(() => {
+      setGhostTauntBubble(null);
+      ghostBubbleTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (ghostBubbleTimerRef.current !== null) {
+        window.clearTimeout(ghostBubbleTimerRef.current);
+      }
+    };
+  }, []);
 
   const isYouTube = Boolean(chart.youtubeVideoId);
   const [chartOffsetMs, setChartOffsetMs] = useState<number>(chart.offsetMs || 0);
@@ -81,7 +176,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const ytDurationRef = useRef(chart.durationMs);
   ytDurationRef.current = ytDurationMs;
 
-  const [loadingMsg, setLoadingMsg] = useState<string>('正在初始化音訊與影片資源...');
+  const [loadingMsg, setLoadingMsg] = useState<string>(
+    settings.arcadeCabinetMode ? '' : '正在初始化音訊與影片資源...'
+  );
   const [paused, setPaused] = useState(false);
   const [closedResult, setClosedResult] = useState<PlayResult | null>(null);
   const [runNonce, setRunNonce] = useState(0);
@@ -99,8 +196,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   );
   const layoutMetricsRef = useRef<LayoutMetrics | null>(null);
   const canvasSizeRef = useRef<{ w: number; h: number }>({ w: window.innerWidth, h: window.innerHeight });
-  const activeTouchesRef = useRef<Map<number, number>>(new Map());
-  const activeMouseLaneRef = useRef<number | null>(null);
+  const activeTouchesRef = useRef<Map<number, { player: 1 | 2; lane: number }>>(new Map());
+  const activeMouseLaneRef = useRef<{ player: 1 | 2; lane: number } | null>(null);
   const [hud, setHud] = useState<HudSnapshot>({
     score: 0,
     exScore: 0,
@@ -113,7 +210,89 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     progress: 0,
     currentTimeMs: -1800,
     fps: 60,
+    chronoEnergy: 40,
+    chronoState: 'normal',
+    chronoCanActivate: true,
   });
+
+  // 輔助：同步時間扭曲速率與分數倍率
+  const syncChronoRate = useCallback(() => {
+    const chrono = chronoRef.current;
+    const rate = chrono.getPlaybackRate();
+    const mult = chrono.getScoreMultiplier();
+    if (engineRef.current) engineRef.current.scoreMultiplier = mult;
+    if (engineP2Ref.current) engineP2Ref.current.scoreMultiplier = mult;
+    if (chart.youtubeVideoId && ytCtrlRef.current) {
+      ytCtrlRef.current.setPlaybackRate(rate);
+    } else {
+      sharedAudioEngine.setPlaybackRate(rate);
+    }
+  }, [chart.youtubeVideoId]);
+
+  // 輔助：觸發或取消時間扭曲技能 (Q / E 或觸控技能鈕)
+  const toggleChronoWarp = useCallback(
+    (mode: ChronoWarpMode) => {
+      if (!settingsRef.current.chronoWarpEnabled || pausedRef.current || finishedRef.current) {
+        return;
+      }
+      const now = performance.now();
+      const chrono = chronoRef.current;
+      let changed = false;
+      if (chrono.state === mode) {
+        changed = chrono.deactivate(now);
+      } else {
+        changed = chrono.activate(mode, now);
+      }
+      if (changed) {
+        syncChronoRate();
+        const snap = chrono.getSnapshot(now);
+        setHud((prev) => ({
+          ...prev,
+          chronoEnergy: snap.energy,
+          chronoState: snap.state,
+          chronoCanActivate: snap.canActivate,
+        }));
+      }
+    },
+    [syncChronoRate]
+  );
+
+  // 輔助：組裝最終結算結果（附帶 coopReport / versusResult）
+  const buildFinalPlayResult = useCallback((p1Engine: GameEngine): PlayResult => {
+    const base = p1Engine.buildResult();
+    if (settingsRef.current.partyMode === 'coop-2p' && coopTrackerRef.current) {
+      base.coopReport = coopTrackerRef.current.buildBlameReport(
+        p1Engine.failedOut,
+        p1Engine.failProgress
+      );
+    }
+    if (
+      (settingsRef.current.partyMode === 'versus-split' ||
+        settingsRef.current.partyMode === 'tabletop-180') &&
+      engineP2Ref.current
+    ) {
+      const p2 = engineP2Ref.current;
+      const p1Score = p1Engine.score;
+      const p2Score = p2.score;
+      base.versusResult = {
+        p1Score,
+        p2Score,
+        p1Accuracy: p1Engine.getAccuracy(),
+        p2Accuracy: p2.getAccuracy(),
+        winner: p1Score > p2Score ? 'P1' : p2Score > p1Score ? 'P2' : 'TIE',
+      };
+    }
+    return base;
+  }, []);
+
+  // 投幣啟動 1998 CRT 機台
+  const handleInsertCoin = useCallback(() => {
+    sharedAudioEngine.unlockForMobile();
+    sharedAudioEngine.ensureContext();
+    sharedAudioEngine.playCoinDrop();
+    sharedAudioEngine.playCrtPowerOn();
+    setCoinInserted(true);
+  }, []);
 
   // 使用 ResizeObserver 快取 Canvas 尺寸，徹底消除每幀 getBoundingClientRect() 觸發 Reflow
   useEffect(() => {
@@ -152,8 +331,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     ytCtrlRef.current?.setVolume(settings.masterVolume);
   }, [settings.masterVolume, settings.hitsoundVolume, settings.enableHitsound]);
 
-  // 載入曲目資源並啟動主迴圈
+  // 載入曲目資源並啟動主迴圈（若開啟 1998 CRT 模式則等待投幣後再啟動）
   useEffect(() => {
+    if (!arcadeReady) {
+      setLoadingMsg('');
+      return;
+    }
+
     let cancelled = false;
     let rafId = 0;
     let autoplayTimer = 0;
@@ -161,16 +345,53 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     setChartOffsetMs(chart.offsetMs || 0);
     setYtDurationMs(chart.durationMs);
     setYtNeedsClick(false);
+
+    const activeParty = settingsRef.current.partyMode;
+    const versusActive = activeParty === 'versus-split' || activeParty === 'tabletop-180';
+    const effectiveChart = versusActive ? normalizeChartTo4K(chart) : chart;
+
     firstNoteMsRef.current =
-      chart.notes.length > 0 ? Math.min(...chart.notes.map((n) => n.timeMs)) : 0;
+      effectiveChart.notes.length > 0 ? Math.min(...effectiveChart.notes.map((n) => n.timeMs)) : 0;
 
     const engine = new GameEngine(
-      chart,
-      settingsRef.current.gaugeMode,
+      effectiveChart,
+      versusActive ? 'practice-nofail' : settingsRef.current.gaugeMode,
       settingsRef.current.survivalMissLimit,
       settingsRef.current.judgePreset
     );
     engineRef.current = engine;
+
+    if (versusActive) {
+      engineP2Ref.current = new GameEngine(
+        effectiveChart,
+        'practice-nofail',
+        settingsRef.current.survivalMissLimit,
+        settingsRef.current.judgePreset
+      );
+    } else {
+      engineP2Ref.current = null;
+    }
+
+    coopTrackerRef.current =
+      activeParty === 'coop-2p' ? new CoopTracker(effectiveChart.keyMode) : null;
+
+    // #7 MV 破牆立交橋跨軌音符規劃
+    crossOriginsRef.current = versusActive
+      ? undefined
+      : assignCrossBridgeOrigins(engine.notes, effectiveChart.keyMode);
+
+    // #8 時間扭曲控制器重置
+    chronoRef.current.reset();
+    sharedAudioEngine.setPlaybackRate(1.0);
+
+    // #3 幽靈戰書狀態重置
+    ghostIntroShownRef.current = false;
+    ghostPassedTombRef.current = false;
+    ghostOvertakeShownRef.current = false;
+    prevGhostDiffRef.current = null;
+    prevBadPoorCountRef.current = 0;
+    setGhostTauntBubble(null);
+
     finishedRef.current = false;
     pausedRef.current = false;
     setPaused(false);
@@ -211,7 +432,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   }, 1400);
                 } else if (st === 'ended' && !finishedRef.current) {
                   finishedRef.current = true;
-                  onComplete(engine.buildResult());
+                  onComplete(buildFinalPlayResult(engine));
                 } else if (st === 'error') {
                   setLoadingMsg('此 YouTube 影片無法嵌入或載入失敗，請返回換曲或改用本機檔案。');
                 }
@@ -223,6 +444,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   const tailMargin = 4500;
                   const maxSongMs = Math.max(4000, durMs - chartOffsetRef.current - tailMargin);
                   engine.trimNotesAfter(maxSongMs);
+                  engineP2Ref.current?.trimNotesAfter(maxSongMs);
                 }
               },
             }
@@ -320,7 +542,102 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             if (!ytActive) {
               sharedAudioEngine.syncVideoElement(videoRef.current);
             }
+
+            // #8 時間扭曲能量消耗與自動還原偵測
+            if (curSettings.chronoWarpEnabled) {
+              const chronoUpd = chronoRef.current.update(dtSec, now);
+              if (chronoUpd.changed) {
+                syncChronoRate();
+              }
+            }
+
+            // 更新前快照音符狀態，供 2P 協力與時間扭曲捕獲自動漏接(POOR)與長押收尾(P-GREAT)
+            const trackAutoJudge = Boolean(
+              coopTrackerRef.current || curSettings.chronoWarpEnabled
+            );
+            const prevStates = trackAutoJudge ? engine.notes.map((n) => n.state) : null;
+
             engine.update(adjustedSongMs, now, dtSec);
+            if (engineP2Ref.current) {
+              engineP2Ref.current.update(adjustedSongMs, now, dtSec);
+            }
+
+            if (prevStates) {
+              for (let i = 0; i < engine.notes.length; i++) {
+                const prevSt = prevStates[i];
+                const n = engine.notes[i];
+                if (prevSt === 'pending' && n.state === 'missed') {
+                  coopTrackerRef.current?.recordJudge(n.lane, 'POOR');
+                  chronoRef.current.onJudge('POOR');
+                  if (n.endTimeMs && n.endTimeMs > n.timeMs) {
+                    coopTrackerRef.current?.recordJudge(n.lane, 'POOR');
+                    chronoRef.current.onJudge('POOR');
+                  }
+                } else if (prevSt === 'holding' && n.state === 'hit') {
+                  coopTrackerRef.current?.recordJudge(n.lane, 'P-GREAT');
+                  chronoRef.current.onJudge('P-GREAT');
+                }
+              }
+            }
+
+            // #2 CRT 模式：漏接 BAD / POOR 時觸發 140ms VHS 雜訊
+            const curBadPoor = engine.counts.BAD + engine.counts.POOR;
+            if (curBadPoor > prevBadPoorCountRef.current) {
+              prevBadPoorCountRef.current = curBadPoor;
+              if (curSettings.arcadeCabinetMode) {
+                setGlitchTrigger((g) => g + 1);
+              }
+            }
+          }
+
+          // #3 幽靈戰書即時分差計算與超車／墓碑嗆聲氣泡觸發
+          const progress01 = Math.max(0, Math.min(1, rawSongMs / Math.max(1, activeDurationMs)));
+          const ghost = effectiveGhostRef.current;
+          let ghostDiffPayload: { name: string; diffScore: number } | null = null;
+          if (ghost) {
+            const buckets = ghost.scoreBuckets;
+            const ghostScoreNow =
+              buckets && buckets.length > 0
+                ? Math.round(
+                    ((buckets[Math.min(buckets.length - 1, Math.floor(progress01 * buckets.length))] ??
+                      0) /
+                      100) *
+                      1_000_000
+                  )
+                : Math.round(ghost.score * progress01);
+            const diffScore = engine.score - ghostScoreNow;
+            ghostDiffPayload = { name: ghost.playerName, diffScore };
+
+            if (!ghostIntroShownRef.current && rawSongMs > 1200 && clockRunning) {
+              ghostIntroShownRef.current = true;
+              showGhostBubble(
+                `👻 ${ghost.playerName}：「${ghost.taunt || '敢不敢來挑戰我的紀錄？'}」`
+              );
+            }
+            if (
+              !ghost.cleared &&
+              typeof ghost.failProgress === 'number' &&
+              !ghostPassedTombRef.current &&
+              progress01 * 100 > ghost.failProgress + 0.5
+            ) {
+              ghostPassedTombRef.current = true;
+              showGhostBubble(
+                `🔥 你已跨越 ${ghost.playerName} 的陣亡墓碑 (${Math.round(ghost.failProgress)}%)！繼續衝！`
+              );
+            }
+            if (
+              !ghostOvertakeShownRef.current &&
+              progress01 > 0.25 &&
+              prevGhostDiffRef.current !== null &&
+              prevGhostDiffRef.current < 0 &&
+              diffScore > 0
+            ) {
+              ghostOvertakeShownRef.current = true;
+              showGhostBubble(
+                `⚡ 反超 ${ghost.playerName}！對手嗆聲：「${ghost.taunt || '竟然被你超車了？！'}」`
+              );
+            }
+            prevGhostDiffRef.current = diffScore;
           }
 
           // 繪製主軌道 Canvas（直接讀取 ResizeObserver 快取尺寸，零 Reflow）
@@ -331,6 +648,17 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             const ctx = canvas.getContext('2d', { alpha: true });
             if (ctx) {
               ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              const extras: RenderExtras = {
+                crossOrigins:
+                  curSettings.mvBridgeEnabled && !versusActive
+                    ? crossOriginsRef.current
+                    : undefined,
+                chronoState: curSettings.chronoWarpEnabled ? chronoRef.current.state : 'normal',
+                chronoEnergy: chronoRef.current.energy,
+                ghostDiff: ghostDiffPayload,
+                versusEngine: engineP2Ref.current,
+                partyMode: activeParty,
+              };
               const metrics = rendererRef.current.render(
                 ctx,
                 cssW,
@@ -339,24 +667,39 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 curSettings,
                 adjustedSongMs,
                 now,
-                dtSec
+                dtSec,
+                extras
               );
               layoutMetricsRef.current = metrics;
 
-              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}-${curSettings.laneWidthScale.toFixed(2)}`;
+              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}-${curSettings.laneWidthScale.toFixed(2)}-${activeParty}`;
               if (sig !== lastRectSig) {
                 lastRectSig = sig;
                 setVideoRect(metrics.videoRect);
                 setCompactHud(metrics.isCompactHeight);
                 setPortraitMobile(metrics.isPortraitMobile);
-                setTouchGroups(
-                  metrics.groups.map((g) => ({
-                    x: Math.max(0, g.x - 16),
-                    w: g.w + 32,
-                    top: Math.max(0, metrics.trackTop - 10),
-                    height: metrics.judgeY - metrics.trackTop + metrics.keyDeckHeight + 36,
-                  }))
-                );
+                if (activeParty === 'tabletop-180') {
+                  // 平板 180° 上下半場全觸控熱區，中間留出影片條以便點擊略過 YouTube 廣告
+                  const topH = curSettings.hideVideo
+                    ? Math.round(cssH / 2)
+                    : Math.max(40, Math.round(metrics.videoRect.y));
+                  const bottomTop = curSettings.hideVideo
+                    ? Math.round(cssH / 2)
+                    : Math.min(cssH - 40, Math.round(metrics.videoRect.y + metrics.videoRect.h));
+                  setTouchGroups([
+                    { x: 0, w: cssW, top: 0, height: topH },
+                    { x: 0, w: cssW, top: bottomTop, height: Math.max(40, cssH - bottomTop) },
+                  ]);
+                } else {
+                  setTouchGroups(
+                    metrics.groups.map((g) => ({
+                      x: Math.max(0, g.x - 16),
+                      w: g.w + 32,
+                      top: Math.max(0, metrics.trackTop - 10),
+                      height: metrics.judgeY - metrics.trackTop + metrics.keyDeckHeight + 36,
+                    }))
+                  );
+                }
               }
             }
           }
@@ -399,6 +742,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             } else {
               setIntroCountdownSec(null);
             }
+            const chronoSnap = chronoRef.current.getSnapshot(now);
             setHud({
               score: engine.score,
               exScore: engine.exScore,
@@ -408,9 +752,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               missLimit: engine.missLimit,
               isDanger: engine.isDanger,
               accuracy: engine.getAccuracy(),
-              progress: Math.max(0, Math.min(1, rawSongMs / Math.max(1, activeDurationMs))),
+              progress: progress01,
               currentTimeMs: rawSongMs,
               fps: currentFps,
+              chronoEnergy: chronoSnap.energy,
+              chronoState: chronoSnap.state,
+              chronoCanActivate: chronoSnap.canActivate,
             });
           }
 
@@ -423,6 +770,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 Math.min(100, Math.round((rawSongMs / Math.max(1, activeDurationMs)) * 100))
               );
               engine.failProgress = failPct;
+              sharedAudioEngine.setPlaybackRate(1.0);
               sharedAudioEngine.stop();
               ytCtrlRef.current?.pause();
               if (videoRef.current && !videoRef.current.paused) {
@@ -436,7 +784,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 isDanger: true,
                 progress: failPct / 100,
               }));
-              setClosedResult(engine.buildResult());
+              setClosedResult(buildFinalPlayResult(engine));
               return;
             }
             if (
@@ -444,9 +792,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               (ytActive && rawSongMs >= activeDurationMs - 150)
             ) {
               finishedRef.current = true;
+              sharedAudioEngine.setPlaybackRate(1.0);
               sharedAudioEngine.stop();
               ytCtrlRef.current?.pause();
-              onComplete(engine.buildResult());
+              onComplete(buildFinalPlayResult(engine));
               return;
             }
           }
@@ -467,6 +816,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       cancelled = true;
       window.clearTimeout(autoplayTimer);
       window.cancelAnimationFrame(rafId);
+      sharedAudioEngine.setPlaybackRate(1.0);
       sharedAudioEngine.stop();
       ytCtrlRef.current?.destroy();
       ytCtrlRef.current = null;
@@ -475,36 +825,123 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
       bmsBgaUrlsRef.current = [];
     };
-  }, [chart, startFromMs, onComplete, runNonce]);
+  }, [chart, startFromMs, onComplete, runNonce, arcadeReady, partyMode, buildFinalPlayResult, showGhostBubble, syncChronoRate]);
 
-  // 統一的軌道按下 / 放開觸發器（鍵盤與多點觸控共用）
-  const triggerLaneDown = (lane: number) => {
-    if (pausedRef.current || finishedRef.current || !engineRef.current) return;
-    const now = performance.now();
-    const rawSongMs =
-      chart.youtubeVideoId && ytCtrlRef.current
-        ? ytCtrlRef.current.getCurrentTimeMs()
-        : sharedAudioEngine.getCurrentTimeMs();
-    const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
-    const outcome = engineRef.current.handleLaneDown(lane, songMs, now);
-    sharedAudioEngine.playKeysound(
-      outcome.keysoundId,
-      chart.keyMode === '5k+s' && lane === 0
-    );
-  };
+  // 統一的軌道按下 / 放開觸發器（鍵盤、多點觸控與 DJ 搓盤共用，支援 P1/P2）
+  const triggerLaneDown = useCallback(
+    (lane: number, player: 1 | 2 = 1, skipAudio = false) => {
+      const targetEngine = player === 2 ? engineP2Ref.current : engineRef.current;
+      if (pausedRef.current || finishedRef.current || !targetEngine) return;
+      const now = performance.now();
+      const rawSongMs =
+        chart.youtubeVideoId && ytCtrlRef.current
+          ? ytCtrlRef.current.getCurrentTimeMs()
+          : sharedAudioEngine.getCurrentTimeMs();
+      const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
+      const outcome = targetEngine.handleLaneDown(lane, songMs, now);
 
-  const triggerLaneUp = (lane: number) => {
-    if (pausedRef.current || finishedRef.current || !engineRef.current) return;
-    const now = performance.now();
-    const rawSongMs =
-      chart.youtubeVideoId && ytCtrlRef.current
-        ? ytCtrlRef.current.getCurrentTimeMs()
-        : sharedAudioEngine.getCurrentTimeMs();
-    const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
-    engineRef.current.handleLaneUp(lane, songMs, now);
-  };
+      // 記錄 2P 協力、時間扭曲充能與 CRT VHS 失誤雜訊
+      if (player === 1 && outcome.judged) {
+        coopTrackerRef.current?.recordEvent(outcome.judged);
+        chronoRef.current.onJudge(outcome.judged.grade);
+        if (outcome.judged.grade === 'BAD' || outcome.judged.grade === 'POOR') {
+          prevBadPoorCountRef.current =
+            targetEngine.counts.BAD + targetEngine.counts.POOR;
+          if (settingsRef.current.arcadeCabinetMode) {
+            setGlitchTrigger((g) => g + 1);
+          }
+        }
+      }
 
-  // 鍵盤低延遲輸入監聽
+      if (!skipAudio) {
+        const curSettings = settingsRef.current;
+        if (curSettings.harmonicInstrument !== 'off' && chart.sourceType !== 'bms') {
+          sharedAudioEngine.playHarmonicNote({
+            instrument: curSettings.harmonicInstrument,
+            chartId: chart.youtubeVideoId || chart.id,
+            bpm: chart.bpm,
+            songTimeMs: songMs,
+            lane,
+            keyMode: targetEngine.chart.keyMode,
+            grade: outcome.judged?.grade as JudgeGrade | undefined,
+            volume: curSettings.hitsoundVolume,
+          });
+        } else {
+          sharedAudioEngine.playKeysound(
+            outcome.keysoundId,
+            targetEngine.chart.keyMode === '5k+s' && lane === 0
+          );
+        }
+      }
+    },
+    [chart.bpm, chart.id, chart.sourceType, chart.youtubeVideoId]
+  );
+
+  const triggerLaneUp = useCallback(
+    (lane: number, player: 1 | 2 = 1) => {
+      const targetEngine = player === 2 ? engineP2Ref.current : engineRef.current;
+      if (pausedRef.current || finishedRef.current || !targetEngine) return;
+      const now = performance.now();
+      const rawSongMs =
+        chart.youtubeVideoId && ytCtrlRef.current
+          ? ytCtrlRef.current.getCurrentTimeMs()
+          : sharedAudioEngine.getCurrentTimeMs();
+      const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
+      const judged = targetEngine.handleLaneUp(lane, songMs, now);
+      if (player === 1 && judged) {
+        coopTrackerRef.current?.recordEvent(judged);
+        chronoRef.current.onJudge(judged.grade);
+        if (judged.grade === 'BAD' || judged.grade === 'POOR') {
+          prevBadPoorCountRef.current =
+            targetEngine.counts.BAD + targetEngine.counts.POOR;
+          if (settingsRef.current.arcadeCabinetMode) {
+            setGlitchTrigger((g) => g + 1);
+          }
+        }
+      }
+    },
+    [chart.youtubeVideoId]
+  );
+
+  // #1 實體感 DJ 雙向搓盤（手機甩機陀螺儀 + 滑鼠滾輪雙向搓盤）
+  useEffect(() => {
+    if (!arcadeReady || isVersusMode || chart.keyMode !== '5k+s') return;
+    if (!settings.gyroScratchEnabled && !settings.wheelScratchEnabled) return;
+
+    const controller = new TurntableController();
+    let releaseTimer: number | null = null;
+    controller.attach({
+      enableGyro: settings.gyroScratchEnabled,
+      enableWheel: settings.wheelScratchEnabled,
+      onScratch: (dir, intensity) => {
+        if (pausedRef.current || finishedRef.current || !engineRef.current) return;
+        sharedAudioEngine.ensureContext();
+        triggerLaneDown(0, 1, true);
+        engineRef.current.applyScratchImpulse(dir, intensity);
+        sharedAudioEngine.playVinylScratchDirectional(dir);
+        if (releaseTimer !== null) window.clearTimeout(releaseTimer);
+        releaseTimer = window.setTimeout(() => {
+          triggerLaneUp(0, 1);
+          releaseTimer = null;
+        }, 65);
+      },
+    });
+
+    return () => {
+      if (releaseTimer !== null) window.clearTimeout(releaseTimer);
+      controller.detach();
+    };
+  }, [
+    arcadeReady,
+    isVersusMode,
+    chart.keyMode,
+    settings.gyroScratchEnabled,
+    settings.wheelScratchEnabled,
+    triggerLaneDown,
+    triggerLaneUp,
+  ]);
+
+  // 鍵盤低延遲輸入監聽（支援單人/2P協力、2P左右PK 以及 Q/E 時間扭曲熱鍵）
   useEffect(() => {
     const codeToLane = (code: string): number => {
       const bindings = settingsRef.current.keyBindings;
@@ -518,7 +955,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
-        if (finishedRef.current) return;
+        if (finishedRef.current || !arcadeReady) return;
         setPaused((prev) => {
           const next = !prev;
           pausedRef.current = next;
@@ -534,21 +971,53 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         return;
       }
 
-      if (pausedRef.current || finishedRef.current) return;
-      const lane = codeToLane(e.code);
-      if (lane === -1 || !engineRef.current) return;
+      if (pausedRef.current || finishedRef.current || !arcadeReady) return;
 
-      // 阻止空白鍵捲動或觸發已聚焦按鈕
-      e.preventDefault();
-      if (e.repeat) return;
-      triggerLaneDown(lane);
+      // #5 雙人左右 PK / 平板 180° 鍵盤對映
+      const curParty = settingsRef.current.partyMode;
+      if (curParty === 'versus-split' || curParty === 'tabletop-180') {
+        const versusMap = getVersusKeyToPlayerLane(e.code);
+        if (versusMap) {
+          e.preventDefault();
+          if (e.repeat) return;
+          triggerLaneDown(versusMap.lane, versusMap.player);
+          return;
+        }
+      } else {
+        const lane = codeToLane(e.code);
+        if (lane !== -1 && engineRef.current) {
+          e.preventDefault();
+          if (e.repeat) return;
+          triggerLaneDown(lane, 1);
+          return;
+        }
+      }
+
+      // #8 時間扭曲熱鍵：Q = 0.75x 子彈時間，E = 1.25x 超頻暴走
+      if (settingsRef.current.chronoWarpEnabled && !e.repeat) {
+        if (e.code === 'KeyQ') {
+          e.preventDefault();
+          toggleChronoWarp('bullet');
+        } else if (e.code === 'KeyE') {
+          e.preventDefault();
+          toggleChronoWarp('overclock');
+        }
+      }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (pausedRef.current || finishedRef.current) return;
+      if (pausedRef.current || finishedRef.current || !arcadeReady) return;
+      const curParty = settingsRef.current.partyMode;
+      if (curParty === 'versus-split' || curParty === 'tabletop-180') {
+        const versusMap = getVersusKeyToPlayerLane(e.code);
+        if (versusMap) {
+          triggerLaneUp(versusMap.lane, versusMap.player);
+        }
+        return;
+      }
       const lane = codeToLane(e.code);
       if (lane === -1 || !engineRef.current) return;
-      triggerLaneUp(lane);
+      triggerLaneUp(lane, 1);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -557,7 +1026,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [chart]);
+  }, [chart, arcadeReady, toggleChronoWarp, triggerLaneDown, triggerLaneUp]);
 
   // 當玩家點擊 YouTube 影片上的「略過廣告」後，自動將鍵盤焦點優雅拉回遊戲視窗
   useEffect(() => {
@@ -579,45 +1048,63 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     };
   }, [isYouTube]);
 
-  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊與長押追蹤（僅監聽軌道熱區，不阻擋中間 YouTube 影片點擊略過廣告！）
+  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊與長押追蹤（含 180° 平板對坐雙向多點觸控與左右 PK！）
   const touchOverlayRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const overlay = touchOverlayRef.current;
     const canvas = trackCanvasRef.current;
     if (!overlay || !canvas) return;
 
-    const hitTestLane = (clientX: number, clientY: number): number => {
-      const metrics = layoutMetricsRef.current;
-      if (!metrics) return -1;
+    const hitTestTarget = (
+      clientX: number,
+      clientY: number
+    ): { player: 1 | 2; lane: number } | null => {
       const rect = canvas.getBoundingClientRect();
       const x = clientX - rect.left;
       const y = clientY - rect.top;
 
-      if (y < metrics.trackTop - 12 || y > metrics.judgeY + metrics.keyDeckHeight + 36) {
-        return -1;
+      // #5 平板 180° 對坐決鬥觸控映射（上半場鏡像 P2、下半場正向 P1）
+      if (settingsRef.current.partyMode === 'tabletop-180') {
+        return mapTabletopTouch(x, y, rect.width, rect.height, 4);
       }
+
+      const metrics = layoutMetricsRef.current;
+      if (!metrics) return null;
+
+      if (y < metrics.trackTop - 12 || y > metrics.judgeY + metrics.keyDeckHeight + 36) {
+        return null;
+      }
+
+      const isSplitVersus = settingsRef.current.partyMode === 'versus-split';
 
       for (const lg of metrics.lanes) {
         if (x >= lg.x && x <= lg.x + lg.width) {
-          return lg.lane;
+          const player: 1 | 2 = isSplitVersus && lg.side === 'right' ? 2 : 1;
+          return { player, lane: lg.lane };
         }
       }
 
-      let closestLane = -1;
+      let closestTarget: { player: 1 | 2; lane: number } | null = null;
       let closestDist = 22;
       for (const lg of metrics.lanes) {
         const dist = x < lg.x ? lg.x - x : x > lg.x + lg.width ? x - (lg.x + lg.width) : 0;
         if (dist < closestDist) {
           closestDist = dist;
-          closestLane = lg.lane;
+          const player: 1 | 2 = isSplitVersus && lg.side === 'right' ? 2 : 1;
+          closestTarget = { player, lane: lg.lane };
         }
       }
-      return closestLane;
+      return closestTarget;
     };
 
-    const isLaneHeldByOtherTouch = (lane: number, excludeId: number): boolean => {
-      for (const [tid, l] of activeTouchesRef.current.entries()) {
-        if (tid !== excludeId && l === lane) return true;
+    const isTargetHeldByOtherTouch = (
+      target: { player: 1 | 2; lane: number },
+      excludeId: number
+    ): boolean => {
+      for (const [tid, t] of activeTouchesRef.current.entries()) {
+        if (tid !== excludeId && t.player === target.player && t.lane === target.lane) {
+          return true;
+        }
       }
       return false;
     };
@@ -627,12 +1114,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       let handledAny = false;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        const lane = hitTestLane(t.clientX, t.clientY);
-        if (lane !== -1) {
+        const target = hitTestTarget(t.clientX, t.clientY);
+        if (target) {
           handledAny = true;
           sharedAudioEngine.ensureContext();
-          activeTouchesRef.current.set(t.identifier, lane);
-          triggerLaneDown(lane);
+          activeTouchesRef.current.set(t.identifier, target);
+          triggerLaneDown(target.lane, target.player);
         }
       }
       if (handledAny) {
@@ -646,16 +1133,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       e.preventDefault();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        const prevLane = activeTouchesRef.current.get(t.identifier);
-        if (prevLane === undefined) continue;
-        const nextLane = hitTestLane(t.clientX, t.clientY);
-        if (nextLane !== prevLane) {
-          if (!isLaneHeldByOtherTouch(prevLane, t.identifier)) {
-            triggerLaneUp(prevLane);
+        const prevTarget = activeTouchesRef.current.get(t.identifier);
+        if (!prevTarget) continue;
+        const nextTarget = hitTestTarget(t.clientX, t.clientY);
+        const changed =
+          !nextTarget ||
+          nextTarget.player !== prevTarget.player ||
+          nextTarget.lane !== prevTarget.lane;
+        if (changed) {
+          if (!isTargetHeldByOtherTouch(prevTarget, t.identifier)) {
+            triggerLaneUp(prevTarget.lane, prevTarget.player);
           }
-          if (nextLane !== -1) {
-            activeTouchesRef.current.set(t.identifier, nextLane);
-            triggerLaneDown(nextLane);
+          if (nextTarget) {
+            activeTouchesRef.current.set(t.identifier, nextTarget);
+            triggerLaneDown(nextTarget.lane, nextTarget.player);
           } else {
             activeTouchesRef.current.delete(t.identifier);
           }
@@ -666,11 +1157,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     const onTouchEnd = (e: TouchEvent) => {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        const prevLane = activeTouchesRef.current.get(t.identifier);
-        if (prevLane !== undefined) {
+        const prevTarget = activeTouchesRef.current.get(t.identifier);
+        if (prevTarget) {
           activeTouchesRef.current.delete(t.identifier);
-          if (!isLaneHeldByOtherTouch(prevLane, t.identifier)) {
-            triggerLaneUp(prevLane);
+          if (!isTargetHeldByOtherTouch(prevTarget, t.identifier)) {
+            triggerLaneUp(prevTarget.lane, prevTarget.player);
           }
         }
       }
@@ -678,17 +1169,17 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
     const onMouseDown = (e: MouseEvent) => {
       if (pausedRef.current || finishedRef.current) return;
-      const lane = hitTestLane(e.clientX, e.clientY);
-      if (lane !== -1) {
+      const target = hitTestTarget(e.clientX, e.clientY);
+      if (target) {
         sharedAudioEngine.ensureContext();
-        activeMouseLaneRef.current = lane;
-        triggerLaneDown(lane);
+        activeMouseLaneRef.current = target;
+        triggerLaneDown(target.lane, target.player);
       }
     };
 
     const onMouseUp = () => {
       if (activeMouseLaneRef.current !== null) {
-        triggerLaneUp(activeMouseLaneRef.current);
+        triggerLaneUp(activeMouseLaneRef.current.lane, activeMouseLaneRef.current.player);
         activeMouseLaneRef.current = null;
       }
     };
@@ -709,7 +1200,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       overlay.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [chart]);
+  }, [chart, triggerLaneDown, triggerLaneUp]);
 
   const togglePause = () => {
     setPaused((prev) => {
@@ -1064,7 +1555,63 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </>
       )}
 
-      {/* 頂部精簡 HUD 資訊列 */}
+      {/* #3 幽靈戰書嗆聲氣泡 */}
+      {ghostTauntBubble && !paused && !closedResult && !loadingMsg && (
+        <div
+          style={{
+            position: 'absolute',
+            top: compactHud ? 46 : 64,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 22,
+            maxWidth: 'min(520px, 90vw)',
+            padding: '7px 16px',
+            borderRadius: 99,
+            background: 'linear-gradient(90deg, rgba(124,58,237,0.92), rgba(244,63,94,0.88))',
+            border: '1.5px solid #f9a8d4',
+            boxShadow: '0 8px 28px rgba(244,63,94,0.45)',
+            color: '#fff',
+            fontSize: compactHud ? 11.5 : 13,
+            fontWeight: 700,
+            pointerEvents: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          <Ghost size={15} color="#fef08a" style={{ flexShrink: 0 }} />
+          <span>{ghostTauntBubble}</span>
+        </div>
+      )}
+
+      {/* 平板 180° 對坐模式專用側邊迷你暫停鈕（避免頂/底 HUD 遮住上下兩側軌道） */}
+      {isTabletop180 && (
+        <button
+          className="neon-btn neon-btn-ghost"
+          style={{
+            position: 'absolute',
+            right: 10,
+            top: '50%',
+            transform: 'translateY(-50%)',
+            zIndex: 24,
+            padding: '6px 10px',
+            fontSize: 11,
+            background: 'rgba(2, 6, 23, 0.85)',
+          }}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            togglePause();
+          }}
+        >
+          <Pause size={13} /> 暫停
+        </button>
+      )}
+
+      {/* 頂部精簡 HUD 資訊列（平板 180° 模式隱藏以免擋住 P2 倒立軌道） */}
+      {!isTabletop180 && (
       <div
         style={{
           position: 'absolute',
@@ -1178,8 +1725,129 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </div>
         </div>
       </div>
+      )}
 
-      {/* 底部經典 BM98 Groove Gauge 街機儀表板 */}
+      {/* #8 時間扭曲雙刃劍：左右下角觸控技能鈕（iPhone & 桌機皆可點擊或按 Q/E 觸發） */}
+      {settings.chronoWarpEnabled &&
+        arcadeReady &&
+        !isTabletop180 &&
+        !paused &&
+        !closedResult &&
+        !loadingMsg && (
+          <>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                e.currentTarget.blur();
+                toggleChronoWarp('bullet');
+              }}
+              style={{
+                position: 'absolute',
+                left: 'max(10px, env(safe-area-inset-left))',
+                bottom: compactHud ? 54 : 82,
+                zIndex: 20,
+                padding: compactHud ? '5px 9px' : '7px 11px',
+                borderRadius: 11,
+                border: `1.5px solid ${
+                  hud.chronoState === 'bullet'
+                    ? '#38bdf8'
+                    : hud.chronoCanActivate
+                    ? 'rgba(56,189,248,0.5)'
+                    : 'rgba(100,116,139,0.35)'
+                }`,
+                background:
+                  hud.chronoState === 'bullet'
+                    ? 'rgba(14, 165, 233, 0.36)'
+                    : 'rgba(2, 6, 23, 0.82)',
+                boxShadow:
+                  hud.chronoState === 'bullet' ? '0 0 18px rgba(56,189,248,0.65)' : 'none',
+                color: hud.chronoCanActivate || hud.chronoState === 'bullet' ? '#e0f2fe' : '#64748b',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: 3,
+                minWidth: compactHud ? 88 : 112,
+                touchAction: 'manipulation',
+              }}
+              title="子彈時間 0.75x 拆彈（熱鍵 Q，得分 0.7x）"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: compactHud ? 10 : 11.5, fontWeight: 800 }}>
+                <Snowflake size={12} color="#38bdf8" />
+                <span className="font-display">0.75x [Q]</span>
+              </div>
+              <div style={{ width: '100%', height: 4, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${Math.round(hud.chronoEnergy)}%`,
+                    height: '100%',
+                    background: '#38bdf8',
+                  }}
+                />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                e.currentTarget.blur();
+                toggleChronoWarp('overclock');
+              }}
+              style={{
+                position: 'absolute',
+                right: 'max(10px, env(safe-area-inset-right))',
+                bottom: compactHud ? 54 : 82,
+                zIndex: 20,
+                padding: compactHud ? '5px 9px' : '7px 11px',
+                borderRadius: 11,
+                border: `1.5px solid ${
+                  hud.chronoState === 'overclock'
+                    ? '#facc15'
+                    : hud.chronoCanActivate
+                    ? 'rgba(250,204,21,0.5)'
+                    : 'rgba(100,116,139,0.35)'
+                }`,
+                background:
+                  hud.chronoState === 'overclock'
+                    ? 'rgba(234, 179, 8, 0.34)'
+                    : 'rgba(2, 6, 23, 0.82)',
+                boxShadow:
+                  hud.chronoState === 'overclock' ? '0 0 18px rgba(250,204,21,0.65)' : 'none',
+                color:
+                  hud.chronoCanActivate || hud.chronoState === 'overclock' ? '#fef08a' : '#64748b',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-end',
+                gap: 3,
+                minWidth: compactHud ? 88 : 112,
+                touchAction: 'manipulation',
+              }}
+              title="超頻暴走 1.25x（熱鍵 E，得分 1.5x 突破百萬分）"
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: compactHud ? 10 : 11.5, fontWeight: 800 }}>
+                <Flame size={12} color="#facc15" />
+                <span className="font-display">1.25x [E]</span>
+              </div>
+              <div style={{ width: '100%', height: 4, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    width: `${Math.round(hud.chronoEnergy)}%`,
+                    height: '100%',
+                    background: 'linear-gradient(90deg, #f97316, #facc15)',
+                  }}
+                />
+              </div>
+            </button>
+          </>
+        )}
+
+      {/* 底部經典 BM98 Groove Gauge 街機儀表板（平板 180° 模式隱藏） */}
+      {!isTabletop180 && (
       <div
         style={{
           position: 'absolute',
@@ -1329,21 +1997,62 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           )}
         </div>
 
-        {/* 中間：曲目進度條（直向窄螢幕隱藏以保留血條寬度） */}
+        {/* 中間：曲目進度條（含 #3 幽靈對手霓虹陣亡墓碑標記） */}
         {!portraitMobile && (
-          <div style={{ flex: 1, maxWidth: 260 }}>
+          <div style={{ flex: 1, maxWidth: 260, position: 'relative' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, color: '#94a3b8', marginBottom: compactHud ? 3 : 5 }}>
               <span>PROGRESS</span>
               <span className="font-display">{Math.round(hud.progress * 100)}%</span>
             </div>
-            <div style={{ height: 5, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
+            <div style={{ position: 'relative', height: 6, borderRadius: 99, background: 'rgba(30,41,59,0.9)' }}>
               <div
                 style={{
                   width: `${hud.progress * 100}%`,
                   height: '100%',
+                  borderRadius: 99,
                   background: 'linear-gradient(90deg, #22d3ee, #f43f5e)',
                 }}
               />
+              {effectiveGhost &&
+                !effectiveGhost.cleared &&
+                typeof effectiveGhost.failProgress === 'number' && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: `${Math.max(2, Math.min(98, effectiveGhost.failProgress))}%`,
+                      top: -18,
+                      transform: 'translateX(-50%)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 9.5,
+                        fontWeight: 800,
+                        color: '#fda4af',
+                        background: 'rgba(15, 23, 42, 0.92)',
+                        border: '1px solid rgba(244, 63, 94, 0.75)',
+                        borderRadius: 6,
+                        padding: '1px 5px',
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 0 10px rgba(244,63,94,0.65)',
+                      }}
+                    >
+                      ☠️ {effectiveGhost.playerName} {Math.round(effectiveGhost.failProgress)}%
+                    </span>
+                    <div
+                      style={{
+                        width: 2,
+                        height: 8,
+                        background: '#fb7185',
+                        boxShadow: '0 0 6px #f43f5e',
+                      }}
+                    />
+                  </div>
+                )}
             </div>
           </div>
         )}
@@ -1366,6 +2075,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           )}
         </div>
       </div>
+      )}
+
+      {/* #2 1998 投幣 CRT 機台覆蓋層（未投幣顯示 INSERT COIN，開機後 pointerEvents: none 不擋點擊） */}
+      <ArcadeCabinetOverlay
+        enabled={settings.arcadeCabinetMode}
+        coinInserted={coinInserted}
+        onInsertCoin={handleInsertCoin}
+        glitchTrigger={glitchTrigger}
+        isDanger={hud.isDanger}
+      />
 
       {/* 載入中遮罩 */}
       {loadingMsg && (

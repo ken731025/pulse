@@ -1,4 +1,16 @@
+import type { HarmonicInstrument } from '../audio/HarmonicKeysoundSynth';
+import type { CoopBlameReport, PartyMode } from '../engine/CoopPartyManager';
 import type { KeyMode, LayoutMode } from './chart';
+
+export type { HarmonicInstrument, PartyMode, CoopBlameReport };
+
+export interface VersusResult {
+  p1Score: number;
+  p2Score: number;
+  p1Accuracy: number;
+  p2Accuracy: number;
+  winner: 'P1' | 'P2' | 'TIE';
+}
 
 export type JudgeGrade = 'P-GREAT' | 'GREAT' | 'GOOD' | 'BAD' | 'POOR';
 export type ClearRank = 'AAA' | 'AA' | 'A' | 'B' | 'C' | 'D' | 'F';
@@ -33,6 +45,14 @@ export interface PlayerSettings {
   survivalMissLimit: number; // SURVIVAL 模式容許失誤次數 (5 / 10 / 15 / 20)
   showFastSlow: boolean;
   keyBindings: KeyBindings;
+  playerName: string;
+  partyMode: PartyMode;
+  harmonicInstrument: HarmonicInstrument;
+  arcadeCabinetMode: boolean;
+  gyroScratchEnabled: boolean;
+  wheelScratchEnabled: boolean;
+  mvBridgeEnabled: boolean;
+  chronoWarpEnabled: boolean;
 }
 
 export const DEFAULT_KEY_BINDINGS_FLAT: KeyBindings = {
@@ -72,6 +92,14 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   survivalMissLimit: 15,
   showFastSlow: true,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
+  playerName: 'PLAYER',
+  partyMode: 'solo',
+  harmonicInstrument: 'off',
+  arcadeCabinetMode: false,
+  gyroScratchEnabled: false,
+  wheelScratchEnabled: true,
+  mvBridgeEnabled: true,
+  chronoWarpEnabled: true,
 };
 
 export interface JudgeCounts {
@@ -117,6 +145,9 @@ export interface PlayResult {
   fullCombo: boolean;
   rank: ClearRank;
   gaugeHistory: { progress: number; value: number }[];
+  scoreBuckets?: number[];
+  coopReport?: CoopBlameReport;
+  versusResult?: VersusResult;
   playedAt: number;
 }
 

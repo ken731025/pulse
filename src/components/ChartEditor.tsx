@@ -1,24 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bomb,
+  Check,
   Circle,
+  Copy,
   Crosshair,
   Download,
   Gauge,
   Pause,
   Play,
+  QrCode,
   Save,
   Sparkles,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { generateChartFromAudioBuffer } from '../audio/AutoChartGenerator';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
 import { YouTubePlayerController } from '../audio/YouTubeClock';
 import { exportChartAsJson } from '../parsers/MediaLoader';
+import { drawQrToCanvas } from '../social/QrMatrix';
+import { encodeMysteryBomb } from '../social/ShareCodec';
 import type { ChartNote, DifficultyName, KeyMode, PulseChart } from '../types/chart';
-import { formatKeyCode, type PlayerSettings } from '../types/game';
+import { formatKeyCode, type GaugeMode, type PlayerSettings } from '../types/game';
 
 interface ChartEditorProps {
   initialChart: PulseChart;
@@ -52,6 +59,17 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
   const [zoomPxPerSec, setZoomPxPerSec] = useState(220);
   const [statusMsg, setStatusMsg] = useState('');
   const [tapBpmLog, setTapBpmLog] = useState<number[]>([]);
+
+  // #4 YouTube 惡搞毒譜盲盒封裝彈窗狀態
+  const [bombModalOpen, setBombModalOpen] = useState(false);
+  const [bombSender, setBombSender] = useState(settings.playerName || 'PLAYER');
+  const [bombMystery, setBombMystery] = useState(true);
+  const [bombGaugeMode, setBombGaugeMode] = useState<GaugeMode>('survival');
+  const [bombMissLimit, setBombMissLimit] = useState<number>(5);
+  const [bombShareUrl, setBombShareUrl] = useState<string>('');
+  const [bombQrError, setBombQrError] = useState<string>('');
+  const [bombCopied, setBombCopied] = useState(false);
+  const bombQrCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -572,6 +590,63 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
     seekTo(currentTimeRef.current + deltaMs);
   };
 
+  // 當盲盒分享連結產生時，使用 drawQrToCanvas 現場繪製可掃描 QR Code
+  useEffect(() => {
+    if (!bombModalOpen || !bombShareUrl || !bombQrCanvasRef.current) return;
+    const canvas = bombQrCanvasRef.current;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    try {
+      drawQrToCanvas(ctx, bombShareUrl, 0, 0, canvas.width, '#0f172a', '#ffffff');
+      setBombQrError('');
+    } catch {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fda4af';
+      ctx.font = '600 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('音符較多超出 QR 容量', canvas.width / 2, canvas.height / 2 - 8);
+      ctx.fillText('請直接複製上方連結分享！', canvas.width / 2, canvas.height / 2 + 12);
+      setBombQrError('音符數超過 QR Code 容量上限，請改用「複製毒譜連結」傳給朋友！');
+    }
+  }, [bombModalOpen, bombShareUrl]);
+
+  const handleGenerateMysteryBomb = async () => {
+    if (!initialChart.youtubeVideoId) return;
+    const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+    const hash = await encodeMysteryBomb({
+      videoId: initialChart.youtubeVideoId,
+      title: title.trim() || 'MYSTERY TRACK',
+      sender: bombSender.trim() || '神秘譜師',
+      bpm,
+      offsetMs,
+      keyMode,
+      gaugeMode: bombGaugeMode,
+      missLimit: bombMissLimit,
+      mystery: bombMystery,
+      notes: sorted.map((n) => ({
+        lane: n.lane,
+        timeMs: Math.round(n.timeMs),
+        endTimeMs: n.endTimeMs !== undefined ? Math.round(n.endTimeMs) : undefined,
+      })),
+    });
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    setBombShareUrl(`${baseUrl}${hash}`);
+    setBombCopied(false);
+  };
+
+  const handleCopyBombUrl = async () => {
+    if (!bombShareUrl) return;
+    try {
+      await navigator.clipboard.writeText(bombShareUrl);
+      setBombCopied(true);
+      window.setTimeout(() => setBombCopied(false), 2400);
+    } catch {
+      setStatusMsg('剪貼簿複製受限，請手動全選上方連結複製');
+    }
+  };
+
   return (
     <div
       className="arcade-bg"
@@ -616,7 +691,26 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {isYouTube && (
+            <button
+              className="neon-btn neon-btn-ghost"
+              style={{
+                borderColor: 'rgba(244, 63, 94, 0.65)',
+                color: '#fda4af',
+                background: 'rgba(244, 63, 94, 0.14)',
+              }}
+              onClick={() => {
+                setBombShareUrl('');
+                setBombQrError('');
+                setBombCopied(false);
+                setBombModalOpen(true);
+              }}
+              title="將此 YouTube 譜面封裝成盲盒挑戰連結與 QR Code 坑朋友！"
+            >
+              <Bomb size={15} color="#fb7185" /> 封裝毒譜盲盒
+            </button>
+          )}
           <button className="neon-btn neon-btn-ghost" onClick={handleAutoDraft} title="根據音樂自動分析生成草稿">
             <Wand2 size={15} /> 自動造譜草稿
           </button>
@@ -952,6 +1046,171 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
           />
         </div>
       </div>
+
+      {/* #4 封裝 YouTube 惡搞毒譜盲盒彈窗 */}
+      {bombModalOpen && isYouTube && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 70,
+            background: 'rgba(2, 6, 23, 0.84)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+          }}
+          onClick={() => setBombModalOpen(false)}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              width: 'min(520px, 95vw)',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              borderRadius: 18,
+              padding: 22,
+              border: '1.5px solid rgba(244, 63, 94, 0.55)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Bomb size={20} color="#fb7185" />
+                <span className="font-display" style={{ fontSize: 17, fontWeight: 800, color: '#fda4af' }}>
+                  MYSTERY BOMB // 封裝毒譜盲盒
+                </span>
+              </div>
+              <button
+                className="neon-btn neon-btn-ghost"
+                style={{ padding: 6 }}
+                onClick={() => setBombModalOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.5 }}>
+              將這份 YouTube 譜面（共 <strong>{notes.length}</strong> 顆音符）壓縮封裝進純網址與 QR Code，
+              免註冊、免後端，朋友掃碼打開按下 START 瞬間才揭曉真實 MV！
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label style={{ fontSize: 12 }}>
+                <div style={{ color: '#94a3b8', marginBottom: 4 }}>發起人暱稱</div>
+                <input
+                  value={bombSender}
+                  maxLength={20}
+                  onChange={(e) => setBombSender(e.target.value)}
+                  placeholder="神秘譜師"
+                  style={inputStyle}
+                />
+              </label>
+
+              <label style={{ fontSize: 12 }}>
+                <div style={{ color: '#94a3b8', marginBottom: 4 }}>鎖定關門血條規則</div>
+                <select
+                  value={`${bombGaugeMode}:${bombMissLimit}`}
+                  onChange={(e) => {
+                    const [gm, lim] = e.target.value.split(':');
+                    setBombGaugeMode(gm as GaugeMode);
+                    setBombMissLimit(Number(lim) || 5);
+                  }}
+                  style={inputStyle}
+                >
+                  <option value="survival:5">SURVIVAL 5-MISS（地獄 5 失誤關門）</option>
+                  <option value="survival:10">SURVIVAL 10-MISS（10 失誤關門）</option>
+                  <option value="ex-hard:15">EX-HARD（紅血條歸零關門）</option>
+                  <option value="bm98-normal:15">BM98 標準（80% 過關）</option>
+                </select>
+              </label>
+            </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                color: '#fde68a',
+                padding: '9px 12px',
+                borderRadius: 10,
+                background: 'rgba(250, 204, 21, 0.08)',
+                border: '1px solid rgba(250, 204, 21, 0.25)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={bombMystery}
+                onChange={(e) => setBombMystery(e.target.checked)}
+              />
+              啟用盲盒偽裝（顯示為 ???，直到朋友按下 START 才揭曉真實 MV 與歌名！）
+            </label>
+
+            <button
+              className="neon-btn neon-btn-primary"
+              style={{ width: '100%', padding: '11px 16px' }}
+              onClick={() => void handleGenerateMysteryBomb()}
+            >
+              <QrCode size={16} /> 生成毒譜盲盒連結 & QR Code
+            </button>
+
+            {bombShareUrl && (
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'rgba(15, 23, 42, 0.82)',
+                  border: '1px solid rgba(56, 189, 248, 0.35)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <div
+                  style={{
+                    padding: 10,
+                    borderRadius: 12,
+                    background: '#ffffff',
+                    boxShadow: '0 0 24px rgba(56,189,248,0.28)',
+                  }}
+                >
+                  <canvas ref={bombQrCanvasRef} width={220} height={220} style={{ display: 'block' }} />
+                </div>
+
+                {bombQrError && (
+                  <div style={{ fontSize: 11.5, color: '#fda4af', textAlign: 'center' }}>
+                    {bombQrError}
+                  </div>
+                )}
+
+                <div style={{ width: '100%', display: 'flex', gap: 6 }}>
+                  <input
+                    readOnly
+                    value={bombShareUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    style={{ ...inputStyle, flex: 1, fontSize: 11, color: '#7dd3fc' }}
+                  />
+                  <button
+                    className="neon-btn"
+                    style={{ padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
+                    onClick={() => void handleCopyBombUrl()}
+                  >
+                    {bombCopied ? <Check size={14} /> : <Copy size={14} />}
+                    {bombCopied ? '已複製' : '複製連結'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

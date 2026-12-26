@@ -1,30 +1,49 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bomb,
   Columns2,
   Disc3,
   Edit3,
   Film,
   Flame,
   FolderOpen,
+  Ghost,
   Music2,
   PanelLeft,
   Play,
   Settings,
   ShieldAlert,
   Sparkles,
+  Swords,
   Upload,
+  X,
   Youtube,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { generateChartFromAudioBuffer } from '../audio/AutoChartGenerator';
 import { createCustomYouTubeChart, extractYouTubeVideoId } from '../audio/YouTubeTracks';
+import { TurntableController } from '../input/TurntableController';
 import {
   extractFilesFromDataTransfer,
   inspectImportedFiles,
   type ImportedMediaBundle,
 } from '../parsers/MediaLoader';
+import type { GhostChallengePayload } from '../social/ShareCodec';
 import type { DifficultyName, KeyMode, LayoutMode, PulseChart } from '../types/chart';
-import { formatKeyCode, type BestRecord, type GaugeMode, type PlayerSettings } from '../types/game';
+import {
+  formatKeyCode,
+  type BestRecord,
+  type GaugeMode,
+  type HarmonicInstrument,
+  type PartyMode,
+  type PlayerSettings,
+} from '../types/game';
+
+export interface MysteryDisplayInfo {
+  chartId: string;
+  sender: string;
+  revealed: boolean;
+}
 
 interface SongSelectProps {
   charts: PulseChart[];
@@ -35,6 +54,11 @@ interface SongSelectProps {
   onOpenEditor: (chart: PulseChart) => void;
   onAddCharts: (newCharts: PulseChart[]) => void;
   onOpenSettings: () => void;
+  activeGhost?: GhostChallengePayload | null;
+  onAcceptGhost?: (ghost: GhostChallengePayload) => void;
+  onDismissGhost?: () => void;
+  mysteryInfo?: MysteryDisplayInfo | null;
+  externalSelectedId?: string;
 }
 
 type CategoryFilter = 'all' | 'youtube' | 'builtin' | 'media' | 'bms';
@@ -48,9 +72,14 @@ export const SongSelect: React.FC<SongSelectProps> = ({
   onOpenEditor,
   onAddCharts,
   onOpenSettings,
+  activeGhost,
+  onAcceptGhost,
+  onDismissGhost,
+  mysteryInfo,
+  externalSelectedId,
 }) => {
   const [filter, setFilter] = useState<CategoryFilter>('all');
-  const [selectedId, setSelectedId] = useState<string>(charts[0]?.id ?? '');
+  const [selectedId, setSelectedId] = useState<string>(externalSelectedId || charts[0]?.id || '');
   const [dragOver, setDragOver] = useState(false);
   const [importBusy, setImportBusy] = useState<string>('');
   const [pendingMedia, setPendingMedia] = useState<ImportedMediaBundle | null>(null);
@@ -66,6 +95,16 @@ export const SongSelect: React.FC<SongSelectProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (externalSelectedId) {
+      setSelectedId(externalSelectedId);
+      setFilter('all');
+    }
+  }, [externalSelectedId]);
+
+  const isMaskedMystery = (c?: PulseChart | null): boolean =>
+    Boolean(c && mysteryInfo && !mysteryInfo.revealed && mysteryInfo.chartId === c.id);
 
   const visibleCharts = useMemo(() => {
     return charts.filter((c) => {
@@ -288,6 +327,77 @@ export const SongSelect: React.FC<SongSelectProps> = ({
         </div>
       </header>
 
+      {/* #3 收到幽靈戰書頂部醒目橫幅 */}
+      {activeGhost && (
+        <div
+          style={{
+            margin: '10px 18px 0',
+            padding: '10px 16px',
+            borderRadius: 14,
+            background:
+              'linear-gradient(90deg, rgba(124,58,237,0.34), rgba(244,63,94,0.28), rgba(15,23,42,0.92))',
+            border: '1.5px solid rgba(244, 114, 182, 0.72)',
+            boxShadow: '0 0 28px rgba(244, 63, 94, 0.25)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            zIndex: 4,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: 'rgba(244, 63, 94, 0.28)',
+                border: '1px solid #fb7185',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Ghost size={19} color="#fda4af" />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="font-display" style={{ fontSize: 13.5, fontWeight: 800, color: '#fff' }}>
+                收到來自 {activeGhost.playerName} 的幽靈戰書！（{activeGhost.rank} • {activeGhost.score.toLocaleString()} 分）
+              </div>
+              <div style={{ fontSize: 12, color: '#fbcfe8', marginTop: 1 }}>
+                「{activeGhost.taunt || '敢不敢來挑戰我的分數？'}」
+                {!activeGhost.cleared && typeof activeGhost.failProgress === 'number'
+                  ? ` • ☠️ 陣亡於 ${Math.round(activeGhost.failProgress)}%`
+                  : ''}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <button
+              className="neon-btn neon-btn-primary"
+              style={{ padding: '7px 14px', fontSize: 12.5 }}
+              onClick={() => {
+                sharedAudioEngine.unlockForMobile();
+                onAcceptGhost?.(activeGhost);
+              }}
+            >
+              <Swords size={14} /> 一鍵應戰
+            </button>
+            <button
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '7px 9px' }}
+              onClick={() => onDismissGhost?.()}
+              title="關閉戰書橫幅"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 主內容區：左曲目清單 + 右詳細控制與佈局預覽 */}
       <main
         className="song-select-main"
@@ -380,6 +490,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                 const selected = activeChart?.id === c.id;
                 const rec = records[c.id];
                 const accent = c.coverAccent ?? '#22d3ee';
+                const masked = isMaskedMystery(c);
                 return (
                   <button
                     key={c.id}
@@ -432,8 +543,18 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            {c.title}
+                            {masked
+                              ? `??? [來自 ${mysteryInfo?.sender ?? '神秘人'} 的神秘挑戰]`
+                              : c.title}
                           </span>
+                          {masked && (
+                            <span
+                              className="badge"
+                              style={{ background: 'rgba(244,63,94,0.28)', color: '#fda4af' }}
+                            >
+                              <Bomb size={10} /> 盲盒
+                            </span>
+                          )}
                           <span
                             className="badge"
                             style={{
@@ -472,7 +593,9 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                           )}
                         </div>
                         <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-                          {c.artist} • {c.bpm} BPM • {c.notes.length} Notes
+                          {masked
+                            ? `神秘毒譜盲盒 • ${c.bpm} BPM • ${c.notes.length} Notes`
+                            : `${c.artist} • ${c.bpm} BPM • ${c.notes.length} Notes`}
                         </div>
                       </div>
                     </div>
@@ -537,11 +660,17 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                 </div>
 
                 <h2 className="font-display" style={{ margin: '2px 0 4px', fontSize: 26, lineHeight: 1.15 }}>
-                  {activeChart.title}
+                  {isMaskedMystery(activeChart)
+                    ? `??? [來自 ${mysteryInfo?.sender ?? '神秘人'} 的神秘挑戰]`
+                    : activeChart.title}
                 </h2>
-                <div style={{ fontSize: 14, color: '#94a3b8' }}>{activeChart.artist}</div>
+                <div style={{ fontSize: 14, color: '#94a3b8' }}>
+                  {isMaskedMystery(activeChart)
+                    ? 'MYSTERY BOMB // 按下 START GAME 瞬間揭曉真實 MV 與歌名！'
+                    : activeChart.artist}
+                </div>
 
-                {activeChart.thumbnailUrl && (
+                {isMaskedMystery(activeChart) ? (
                   <div
                     style={{
                       marginTop: 10,
@@ -550,35 +679,66 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                       borderRadius: 12,
                       overflow: 'hidden',
                       position: 'relative',
-                      border: '1px solid rgba(239,68,68,0.35)',
-                      background: '#020617',
+                      border: '1.5px solid rgba(244,63,94,0.65)',
+                      background:
+                        'radial-gradient(circle at 50% 45%, rgba(244,63,94,0.34), rgba(15,23,42,0.96) 72%)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
                     }}
                   >
-                    <img
-                      src={activeChart.thumbnailUrl}
-                      alt={activeChart.title}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.88 }}
-                    />
                     <div
-                      style={{
-                        position: 'absolute',
-                        inset: 0,
-                        background:
-                          'linear-gradient(90deg, rgba(2,6,23,0.72) 0%, rgba(2,6,23,0.15) 60%, rgba(2,6,23,0.55) 100%)',
-                        display: 'flex',
-                        alignItems: 'flex-end',
-                        justifyContent: 'space-between',
-                        padding: '8px 12px',
-                      }}
+                      className="font-display animate-pulse-glow"
+                      style={{ fontSize: 34, fontWeight: 900, color: '#fda4af', letterSpacing: '0.18em' }}
                     >
-                      <span className="badge" style={{ background: 'rgba(239,68,68,0.88)', color: '#fff' }}>
-                        <Youtube size={12} /> YouTube 原版影片同步播映
-                      </span>
-                      <span style={{ fontSize: 11, color: '#cbd5e1' }}>
-                        Offset: {activeChart.offsetMs}ms（暫停可微調）
-                      </span>
+                      ???
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#fde68a', fontWeight: 700 }}>
+                      來自 {mysteryInfo?.sender} 的神秘毒譜盲盒 • 開打才揭曉真身
                     </div>
                   </div>
+                ) : (
+                  activeChart.thumbnailUrl && (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        width: '100%',
+                        height: 112,
+                        borderRadius: 12,
+                        overflow: 'hidden',
+                        position: 'relative',
+                        border: '1px solid rgba(239,68,68,0.35)',
+                        background: '#020617',
+                      }}
+                    >
+                      <img
+                        src={activeChart.thumbnailUrl}
+                        alt={activeChart.title}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.88 }}
+                      />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          background:
+                            'linear-gradient(90deg, rgba(2,6,23,0.72) 0%, rgba(2,6,23,0.15) 60%, rgba(2,6,23,0.55) 100%)',
+                          display: 'flex',
+                          alignItems: 'flex-end',
+                          justifyContent: 'space-between',
+                          padding: '8px 12px',
+                        }}
+                      >
+                        <span className="badge" style={{ background: 'rgba(239,68,68,0.88)', color: '#fff' }}>
+                          <Youtube size={12} /> YouTube 原版影片同步播映
+                        </span>
+                        <span style={{ fontSize: 11, color: '#cbd5e1' }}>
+                          Offset: {activeChart.offsetMs}ms（暫停可微調）
+                        </span>
+                      </div>
+                    </div>
+                  )
                 )}
 
                 {/* 關鍵數據格 */}
@@ -852,6 +1012,201 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* ✨ 驚喜玩法模式快捷區 */}
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 14,
+                  background: 'linear-gradient(135deg, rgba(15,23,42,0.82), rgba(30,27,75,0.58))',
+                  border: '1px solid rgba(168, 85, 247, 0.36)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: 12, color: '#e9d5ff', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Sparkles size={14} color="#c084fc" />
+                    ✨ 驚喜玩法模式
+                  </span>
+                  <span style={{ fontSize: 10.5, color: '#94a3b8' }}>一鍵自由混搭</span>
+                </div>
+
+                {/* 同機派對模式 */}
+                <div>
+                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 4 }}>同機派對模式</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                    {(
+                      [
+                        ['solo', '單人', '#38bdf8'],
+                        ['coop-2p', '2P協力(戰犯)', '#f472b6'],
+                        ['versus-split', '2P左右PK', '#fb923c'],
+                        ['tabletop-180', '平板180°', '#a855f7'],
+                      ] as [PartyMode, string, string][]
+                    ).map(([mode, label, accent]) => {
+                      const active = settings.partyMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          onClick={() => onUpdateSettings({ ...settings, partyMode: mode })}
+                          style={{
+                            padding: '6px 4px',
+                            borderRadius: 8,
+                            border: `1.5px solid ${active ? accent : 'rgba(148,163,184,0.2)'}`,
+                            background: active ? `${accent}26` : 'rgba(15,23,42,0.7)',
+                            color: active ? '#fff' : '#94a3b8',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            transition: 'all 0.14s ease',
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 和聲鍵音 */}
+                <div>
+                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 4 }}>和聲鍵音合成器</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                    {(
+                      [
+                        ['off', '關閉', '#94a3b8'],
+                        ['piano', '平台鋼琴', '#38bdf8'],
+                        ['eurobeat', 'Eurobeat', '#f43f5e'],
+                        ['chiptune', '8-bit', '#34d399'],
+                      ] as [HarmonicInstrument, string, string][]
+                    ).map(([inst, label, accent]) => {
+                      const active = settings.harmonicInstrument === inst;
+                      return (
+                        <button
+                          key={inst}
+                          onClick={() => onUpdateSettings({ ...settings, harmonicInstrument: inst })}
+                          style={{
+                            padding: '6px 4px',
+                            borderRadius: 8,
+                            border: `1.5px solid ${active ? accent : 'rgba(148,163,184,0.2)'}`,
+                            background: active ? `${accent}26` : 'rgba(15,23,42,0.7)',
+                            color: active ? '#fff' : '#94a3b8',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            transition: 'all 0.14s ease',
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4 顆霓虹小開關切換 */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  {(
+                    [
+                      {
+                        label: '1998 CRT機台',
+                        active: settings.arcadeCabinetMode,
+                        accent: '#facc15',
+                        onToggle: () =>
+                          onUpdateSettings({
+                            ...settings,
+                            arcadeCabinetMode: !settings.arcadeCabinetMode,
+                          }),
+                      },
+                      {
+                        label: 'MV破牆音符',
+                        active: settings.mvBridgeEnabled,
+                        accent: '#f472b6',
+                        onToggle: () =>
+                          onUpdateSettings({
+                            ...settings,
+                            mvBridgeEnabled: !settings.mvBridgeEnabled,
+                          }),
+                      },
+                      {
+                        label: '時間扭曲',
+                        active: settings.chronoWarpEnabled,
+                        accent: '#22d3ee',
+                        onToggle: () =>
+                          onUpdateSettings({
+                            ...settings,
+                            chronoWarpEnabled: !settings.chronoWarpEnabled,
+                          }),
+                      },
+                      {
+                        label: '甩機/滾輪搓盤',
+                        active: settings.wheelScratchEnabled || settings.gyroScratchEnabled,
+                        accent: '#34d399',
+                        onToggle: async () => {
+                          const currentlyOn =
+                            settings.wheelScratchEnabled || settings.gyroScratchEnabled;
+                          if (currentlyOn) {
+                            onUpdateSettings({
+                              ...settings,
+                              wheelScratchEnabled: false,
+                              gyroScratchEnabled: false,
+                            });
+                            showToast('已關閉甩機與滾輪搓盤');
+                          } else {
+                            const status = await TurntableController.requestGyroPermission();
+                            onUpdateSettings({
+                              ...settings,
+                              wheelScratchEnabled: true,
+                              gyroScratchEnabled: status !== 'denied',
+                            });
+                            showToast(
+                              status === 'granted'
+                                ? '已開啟甩機＋滾輪雙向搓盤（陀螺儀已授權）！'
+                                : '已開啟滾輪雙向搓盤（5K+S 轉盤適用）！'
+                            );
+                          }
+                        },
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => void item.onToggle()}
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: 9,
+                        border: `1.5px solid ${item.active ? item.accent : 'rgba(148,163,184,0.22)'}`,
+                        background: item.active ? `${item.accent}22` : 'rgba(15,23,42,0.68)',
+                        boxShadow: item.active ? `0 0 12px ${item.accent}33` : 'none',
+                        color: item.active ? '#fff' : '#94a3b8',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                        cursor: 'pointer',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                      }}
+                    >
+                      <span>{item.label}</span>
+                      <span
+                        className="font-display"
+                        style={{
+                          fontSize: 9.5,
+                          padding: '2px 6px',
+                          borderRadius: 99,
+                          background: item.active ? item.accent : 'rgba(51,65,85,0.8)',
+                          color: item.active ? '#020617' : '#94a3b8',
+                        }}
+                      >
+                        {item.active ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* 快捷流速與鍵位提醒 */}
