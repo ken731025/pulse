@@ -343,7 +343,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               );
               layoutMetricsRef.current = metrics;
 
-              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}`;
+              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}-${metrics.groups.length}-${curSettings.hideVideo}-${curSettings.laneWidthScale.toFixed(2)}`;
               if (sig !== lastRectSig) {
                 lastRectSig = sig;
                 setVideoRect(metrics.videoRect);
@@ -1594,6 +1594,26 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 value={settings.hiSpeed}
                 onChange={(e) =>
                   onUpdateSettings({ ...settings, hiSpeed: parseFloat(e.target.value) })
+                }
+              />
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                <span>按鍵 / 軌道寬度</span>
+                <strong className="font-display" style={{ color: '#22d3ee' }}>
+                  {Math.round((settings.laneWidthScale ?? 1) * 100)}%
+                </strong>
+              </div>
+              <input
+                type="range"
+                className="slider-neon"
+                min={0.7}
+                max={1.4}
+                step={0.05}
+                value={settings.laneWidthScale ?? 1}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, laneWidthScale: parseFloat(e.target.value) })
                 }
               />
             </div>

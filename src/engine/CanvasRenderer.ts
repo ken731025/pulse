@@ -80,21 +80,31 @@ export class CanvasRenderer {
     height: number,
     layoutMode: LayoutMode,
     keyMode: KeyMode,
-    hideVideo = false
+    hideVideo = false,
+    laneWidthScale = 1.0
   ): LayoutMetrics {
     const isPortraitMobile = width < 680 && height > width;
     const isCompactHeight = height < 520;
+    const scale = Math.max(0.7, Math.min(1.4, laneWidthScale || 1.0));
 
     const topMargin = isCompactHeight ? 42 : 56;
     const bottomHud = isCompactHeight ? 54 : 82;
-    const keyDeckHeight = isPortraitMobile ? 76 : isCompactHeight ? 58 : 82;
+    const keyDeckHeight = isPortraitMobile
+      ? 86
+      : hideVideo
+      ? isCompactHeight
+        ? 72
+        : 106
+      : isCompactHeight
+      ? 62
+      : 86;
 
     const lanes: LaneGeometry[] = [];
     const groups: { x: number; w: number; side: 'left' | 'right' }[] = [];
 
     // iPhone / 手機直向專屬模式：顯示影片時上影下軌；隱藏影片時軌道向上延展佔滿全高！
     if (isPortraitMobile) {
-      const padX = 10;
+      const padX = 6;
       const availW = Math.max(240, width - padX * 2);
       const videoH = hideVideo
         ? 0
@@ -163,13 +173,18 @@ export class CanvasRenderer {
     const judgeY = height - bottomHud - keyDeckHeight;
     const trackTop = topMargin;
 
-    // 橫向／桌機隱藏影片專注模式：將全部軌道優雅置中於畫面正中央，視覺零干擾！
+    // 橫向／平板／桌機隱藏影片專注模式：佔滿約 82% 寬度（可再依 laneWidthScale 放大），手指敲擊寬大超好按！
     if (hideVideo) {
+      const safeSidePad = Math.max(24, Math.round(width * 0.055));
+      const maxUsableW = Math.max(280, width - safeSidePad * 2);
+      const baseTotalW = Math.min(maxUsableW, Math.min(960, Math.round(width * 0.82)));
+      const totalW = Math.max(280, Math.min(width - 20, Math.round(baseTotalW * scale)));
+
       if (keyMode === '5k+s') {
-        const scratchW = Math.max(66, Math.min(96, Math.round(width * 0.085)));
-        const keyW = Math.max(54, Math.min(76, Math.round(width * 0.065)));
-        const totalW = scratchW + keyW * 5;
-        let cursor = Math.round((width - totalW) / 2);
+        const scratchW = Math.round(totalW * 0.21);
+        const keyW = Math.floor((totalW - scratchW) / 5);
+        const actualW = scratchW + keyW * 5;
+        let cursor = Math.round((width - actualW) / 2);
         const startX = cursor;
         const specs = [
           { lane: 0, w: scratchW, isScratch: true, isBlue: false },
@@ -190,11 +205,11 @@ export class CanvasRenderer {
           });
           cursor += s.w;
         }
-        groups.push({ x: startX, w: totalW, side: 'left' });
+        groups.push({ x: startX, w: actualW, side: 'left' });
       } else {
-        const keyW = Math.max(68, Math.min(96, Math.round(width * 0.085)));
-        const totalW = keyW * 4;
-        let cursor = Math.round((width - totalW) / 2);
+        const keyW = Math.floor(totalW / 4);
+        const actualW = keyW * 4;
+        let cursor = Math.round((width - actualW) / 2);
         const startX = cursor;
         for (let i = 0; i < 4; i++) {
           lanes.push({
@@ -207,7 +222,7 @@ export class CanvasRenderer {
           });
           cursor += keyW;
         }
-        groups.push({ x: startX, w: totalW, side: 'left' });
+        groups.push({ x: startX, w: actualW, side: 'left' });
       }
       return {
         lanes,
@@ -223,9 +238,13 @@ export class CanvasRenderer {
 
     if (layoutMode === 'classic-left') {
       const sidePad = Math.max(12, Math.round(width * 0.02));
+      const maxTrackW = Math.max(220, width - sidePad * 2 - 190);
       if (keyMode === '5k+s') {
-        const scratchW = Math.max(52, Math.min(92, Math.round(width * 0.072)));
-        const keyW = Math.max(40, Math.min(64, Math.round(width * 0.05)));
+        const rawScratchW = Math.round(Math.max(58, Math.min(104, width * 0.082)) * scale);
+        const rawKeyW = Math.round(Math.max(46, Math.min(78, width * 0.058)) * scale);
+        const shrink = rawScratchW + rawKeyW * 5 > maxTrackW ? maxTrackW / (rawScratchW + rawKeyW * 5) : 1;
+        const scratchW = Math.floor(rawScratchW * shrink);
+        const keyW = Math.floor(rawKeyW * shrink);
         let cursor = sidePad;
         const specs = [
           { lane: 0, w: scratchW, isScratch: true, isBlue: false },
@@ -260,7 +279,8 @@ export class CanvasRenderer {
           groups,
         };
       } else {
-        const keyW = Math.max(52, Math.min(82, Math.round(width * 0.068)));
+        const rawKeyW = Math.round(Math.max(58, Math.min(96, width * 0.078)) * scale);
+        const keyW = Math.min(rawKeyW, Math.floor(maxTrackW / 4));
         let cursor = sidePad;
         for (let i = 0; i < 4; i++) {
           lanes.push({
@@ -288,12 +308,19 @@ export class CanvasRenderer {
         };
       }
     } else {
-      // split-center：左右兩側軌道，正中央寬敞大螢幕播影片（特別適配 iPhone 橫向雙拇指觸控）
+      // split-center：左右兩側軌道，正中央寬敞大螢幕播影片（支援 laneWidthScale 放大按鍵）
       const edgePad = Math.max(10, Math.round(width * 0.015));
+      const maxOneSideW = Math.max(110, Math.floor((width - edgePad * 2 - 190) / 2));
 
       if (keyMode === '5k+s') {
-        const scratchW = Math.max(52, Math.min(82, Math.round(width * 0.068)));
-        const keyW = Math.max(44, Math.min(64, Math.round(width * 0.056)));
+        const rawScratchW = Math.round(Math.max(56, Math.min(94, width * 0.074)) * scale);
+        const rawKeyW = Math.round(Math.max(48, Math.min(76, width * 0.062)) * scale);
+        const shrink =
+          rawScratchW + rawKeyW * 2 > maxOneSideW
+            ? maxOneSideW / (rawScratchW + rawKeyW * 2)
+            : 1;
+        const scratchW = Math.floor(rawScratchW * shrink);
+        const keyW = Math.floor(rawKeyW * shrink);
 
         // 左側：Scratch + K1 + K2
         let lx = edgePad;
@@ -352,8 +379,9 @@ export class CanvasRenderer {
           groups,
         };
       } else {
-        // 4K 對稱模式：左側 K1 + K2，右側 K3 + K4（在 iPhone 橫向特別寬敞好按！）
-        const keyW = Math.max(58, Math.min(86, Math.round(width * 0.082)));
+        // 4K 對稱模式：左側 K1 + K2，右側 K3 + K4
+        const rawKeyW = Math.round(Math.max(62, Math.min(98, width * 0.088)) * scale);
+        const keyW = Math.min(rawKeyW, Math.floor(maxOneSideW / 2));
         const groupW = keyW * 2;
 
         lanes.push(
@@ -402,7 +430,8 @@ export class CanvasRenderer {
       height,
       settings.layoutMode,
       engine.chart.keyMode,
-      settings.hideVideo
+      settings.hideVideo,
+      settings.laneWidthScale
     );
     const laneMap = new Map<number, LaneGeometry>();
     for (const lg of layout.lanes) laneMap.set(lg.lane, lg);
@@ -497,7 +526,7 @@ export class CanvasRenderer {
     }
     ctx.clip();
 
-    const noteH = 14;
+    const noteH = settings.hideVideo ? 18 : 15;
     for (const note of engine.notes) {
       if (note.state === 'hit') continue;
       const lg = laneMap.get(note.lane);
@@ -716,9 +745,9 @@ export class CanvasRenderer {
         ctx.stroke();
 
         ctx.fillStyle = pressed ? '#0f172a' : lg.isBlueKey ? '#bae6fd' : '#e2e8f0';
-        ctx.font = '700 13px Orbitron, sans-serif';
+        ctx.font = `700 ${lg.width >= 100 ? 16 : 13}px Orbitron, sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(label, kx + kw / 2, ky + kh - 14);
+        ctx.fillText(label, kx + kw / 2, ky + kh - Math.round(kh * 0.22));
       }
     }
   }

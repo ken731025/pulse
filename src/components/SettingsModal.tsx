@@ -272,6 +272,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
+                <span>按鍵 / 軌道寬度 (Track Width)</span>
+                <strong className="font-display" style={{ color: '#22d3ee' }}>
+                  {Math.round((settings.laneWidthScale ?? 1) * 100)}%
+                </strong>
+              </div>
+              <input
+                type="range"
+                className="slider-neon"
+                min={0.7}
+                max={1.4}
+                step={0.05}
+                value={settings.laneWidthScale ?? 1}
+                onChange={(e) => update('laneWidthScale', parseFloat(e.target.value))}
+              />
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
                 <span>軌道背板不透明度</span>
                 <span>{Math.round(settings.laneOpacity * 100)}%</span>
               </div>
