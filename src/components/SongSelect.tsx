@@ -215,14 +215,8 @@ export const SongSelect: React.FC<SongSelectProps> = ({
 
       {/* 頂部導覽列 */}
       <header
-        className="glass-panel"
-        style={{
-          padding: '12px 24px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          zIndex: 5,
-        }}
+        className="glass-panel song-select-header"
+        style={{ zIndex: 5 }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div
@@ -294,15 +288,8 @@ export const SongSelect: React.FC<SongSelectProps> = ({
 
       {/* 主內容區：左曲目清單 + 右詳細控制與佈局預覽 */}
       <main
-        style={{
-          flex: 1,
-          display: 'grid',
-          gridTemplateColumns: '1.15fr 0.95fr',
-          gap: 18,
-          padding: 18,
-          overflow: 'hidden',
-          zIndex: 2,
-        }}
+        className="song-select-main"
+        style={{ zIndex: 2 }}
       >
         {/* 左欄：曲目篩選 + 拖曳提示 + 歌單列表 */}
         <section
@@ -825,7 +812,10 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                 <button
                   className="neon-btn neon-btn-primary"
                   style={{ flex: 1.5, padding: '14px 20px', fontSize: 16 }}
-                  onClick={() => onSelectPlay(activeChart)}
+                  onClick={() => {
+                    sharedAudioEngine.unlockForMobile();
+                    onSelectPlay(activeChart);
+                  }}
                 >
                   <Play size={18} fill="#fff" /> START GAME // 開始打歌
                 </button>

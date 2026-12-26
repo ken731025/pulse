@@ -75,6 +75,22 @@ export class AudioEngine {
     return this.ctx;
   }
 
+  /**
+   * 針對 iOS Safari 在首次使用者點擊手勢內解鎖 Web Audio 播放權限
+   */
+  public unlockForMobile(): void {
+    const ctx = this.ensureContext();
+    try {
+      const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // ignore
+    }
+  }
+
   public getAnalyser(): AnalyserNode | null {
     return this.analyser;
   }

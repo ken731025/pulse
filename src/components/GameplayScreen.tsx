@@ -11,7 +11,7 @@ import {
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
 import { YouTubePlayerController, type YouTubePlayerStatus } from '../audio/YouTubeClock';
-import { CanvasRenderer } from '../engine/CanvasRenderer';
+import { CanvasRenderer, type LayoutMetrics } from '../engine/CanvasRenderer';
 import { GameEngine } from '../engine/GameEngine';
 import { ProceduralBga } from '../engine/ProceduralBga';
 import type { LayoutMode, PulseChart } from '../types/chart';
@@ -78,6 +78,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const finishedRef = useRef(false);
 
   const [videoRect, setVideoRect] = useState({ x: 320, y: 58, w: 640, h: 480 });
+  const [compactHud, setCompactHud] = useState(false);
+  const [portraitMobile, setPortraitMobile] = useState(false);
+  const layoutMetricsRef = useRef<LayoutMetrics | null>(null);
+  const activeTouchesRef = useRef<Map<number, number>>(new Map());
+  const activeMouseLaneRef = useRef<number | null>(null);
   const [hud, setHud] = useState<HudSnapshot>({
     score: 0,
     exScore: 0,
@@ -273,11 +278,14 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 dtSec
               );
               ctx.restore();
+              layoutMetricsRef.current = metrics;
 
-              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}`;
+              const sig = `${Math.round(metrics.videoRect.x)}-${Math.round(metrics.videoRect.y)}-${Math.round(metrics.videoRect.w)}-${Math.round(metrics.videoRect.h)}-${metrics.isCompactHeight}-${metrics.isPortraitMobile}`;
               if (sig !== lastRectSig) {
                 lastRectSig = sig;
                 setVideoRect(metrics.videoRect);
+                setCompactHud(metrics.isCompactHeight);
+                setPortraitMobile(metrics.isPortraitMobile);
               }
             }
           }
@@ -361,6 +369,33 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     };
   }, [chart, startFromMs, onComplete]);
 
+  // 統一的軌道按下 / 放開觸發器（鍵盤與多點觸控共用）
+  const triggerLaneDown = (lane: number) => {
+    if (pausedRef.current || finishedRef.current || !engineRef.current) return;
+    const now = performance.now();
+    const rawSongMs =
+      chart.youtubeVideoId && ytCtrlRef.current
+        ? ytCtrlRef.current.getCurrentTimeMs()
+        : sharedAudioEngine.getCurrentTimeMs();
+    const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
+    const outcome = engineRef.current.handleLaneDown(lane, songMs, now);
+    sharedAudioEngine.playKeysound(
+      outcome.keysoundId,
+      chart.keyMode === '5k+s' && lane === 0
+    );
+  };
+
+  const triggerLaneUp = (lane: number) => {
+    if (pausedRef.current || finishedRef.current || !engineRef.current) return;
+    const now = performance.now();
+    const rawSongMs =
+      chart.youtubeVideoId && ytCtrlRef.current
+        ? ytCtrlRef.current.getCurrentTimeMs()
+        : sharedAudioEngine.getCurrentTimeMs();
+    const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
+    engineRef.current.handleLaneUp(lane, songMs, now);
+  };
+
   // 鍵盤低延遲輸入監聽
   useEffect(() => {
     const codeToLane = (code: string): number => {
@@ -398,31 +433,14 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       // 阻止空白鍵捲動或觸發已聚焦按鈕
       e.preventDefault();
       if (e.repeat) return;
-
-      const now = performance.now();
-      const rawSongMs =
-        chart.youtubeVideoId && ytCtrlRef.current
-          ? ytCtrlRef.current.getCurrentTimeMs()
-          : sharedAudioEngine.getCurrentTimeMs();
-      const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
-      const outcome = engineRef.current.handleLaneDown(lane, songMs, now);
-      sharedAudioEngine.playKeysound(
-        outcome.keysoundId,
-        chart.keyMode === '5k+s' && lane === 0
-      );
+      triggerLaneDown(lane);
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (pausedRef.current || finishedRef.current) return;
       const lane = codeToLane(e.code);
       if (lane === -1 || !engineRef.current) return;
-      const now = performance.now();
-      const rawSongMs =
-        chart.youtubeVideoId && ytCtrlRef.current
-          ? ytCtrlRef.current.getCurrentTimeMs()
-          : sharedAudioEngine.getCurrentTimeMs();
-      const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
-      engineRef.current.handleLaneUp(lane, songMs, now);
+      triggerLaneUp(lane);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -430,6 +448,140 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [chart]);
+
+  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊與長押追蹤
+  useEffect(() => {
+    const canvas = trackCanvasRef.current;
+    if (!canvas) return;
+
+    const hitTestLane = (clientX: number, clientY: number): number => {
+      const metrics = layoutMetricsRef.current;
+      if (!metrics) return -1;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+
+      // 整條軌道加上底部按鍵區與底部寬容帶皆可觸控
+      if (y < metrics.trackTop - 12 || y > metrics.judgeY + metrics.keyDeckHeight + 36) {
+        return -1;
+      }
+
+      // 優先精準命中軌道內
+      for (const lg of metrics.lanes) {
+        if (x >= lg.x && x <= lg.x + lg.width) {
+          return lg.lane;
+        }
+      }
+
+      // 螢幕左右邊緣 20px 寬容區（方便 iPhone 大拇指盲按邊角）
+      let closestLane = -1;
+      let closestDist = 22;
+      for (const lg of metrics.lanes) {
+        const dist = x < lg.x ? lg.x - x : x > lg.x + lg.width ? x - (lg.x + lg.width) : 0;
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestLane = lg.lane;
+        }
+      }
+      return closestLane;
+    };
+
+    const isLaneHeldByOtherTouch = (lane: number, excludeId: number): boolean => {
+      for (const [tid, l] of activeTouchesRef.current.entries()) {
+        if (tid !== excludeId && l === lane) return true;
+      }
+      return false;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (pausedRef.current || finishedRef.current) return;
+      let handledAny = false;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const lane = hitTestLane(t.clientX, t.clientY);
+        if (lane !== -1) {
+          handledAny = true;
+          sharedAudioEngine.ensureContext();
+          activeTouchesRef.current.set(t.identifier, lane);
+          triggerLaneDown(lane);
+        }
+      }
+      if (handledAny) {
+        e.preventDefault();
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (pausedRef.current || finishedRef.current) return;
+      if (activeTouchesRef.current.size === 0) return;
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const prevLane = activeTouchesRef.current.get(t.identifier);
+        if (prevLane === undefined) continue;
+        const nextLane = hitTestLane(t.clientX, t.clientY);
+        if (nextLane !== prevLane) {
+          if (!isLaneHeldByOtherTouch(prevLane, t.identifier)) {
+            triggerLaneUp(prevLane);
+          }
+          if (nextLane !== -1) {
+            activeTouchesRef.current.set(t.identifier, nextLane);
+            triggerLaneDown(nextLane);
+          } else {
+            activeTouchesRef.current.delete(t.identifier);
+          }
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        const prevLane = activeTouchesRef.current.get(t.identifier);
+        if (prevLane !== undefined) {
+          activeTouchesRef.current.delete(t.identifier);
+          if (!isLaneHeldByOtherTouch(prevLane, t.identifier)) {
+            triggerLaneUp(prevLane);
+          }
+        }
+      }
+    };
+
+    // 支援滑鼠直接點擊軌道按鍵（方便桌機與觸控筆）
+    const onMouseDown = (e: MouseEvent) => {
+      if (pausedRef.current || finishedRef.current) return;
+      const lane = hitTestLane(e.clientX, e.clientY);
+      if (lane !== -1) {
+        sharedAudioEngine.ensureContext();
+        activeMouseLaneRef.current = lane;
+        triggerLaneDown(lane);
+      }
+    };
+
+    const onMouseUp = () => {
+      if (activeMouseLaneRef.current !== null) {
+        triggerLaneUp(activeMouseLaneRef.current);
+        activeMouseLaneRef.current = null;
+      }
+    };
+
+    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+    canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    canvas.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+
+    return () => {
+      activeTouchesRef.current.clear();
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchEnd);
+      canvas.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mouseup', onMouseUp);
     };
   }, [chart]);
 
@@ -524,38 +676,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 YouTube 影片緩衝中（音符已自動同步暫停）...
               </div>
             )}
-            {ytNeedsClick && (
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: 'rgba(2, 6, 23, 0.72)',
-                  backdropFilter: 'blur(4px)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 12,
-                  zIndex: 20,
-                }}
-              >
-                <button
-                  className="neon-btn neon-btn-primary"
-                  style={{ padding: '14px 26px', fontSize: 16 }}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    sharedAudioEngine.ensureContext();
-                    ytCtrlRef.current?.play();
-                    setYtNeedsClick(false);
-                  }}
-                >
-                  <Play size={18} fill="#fff" /> 點擊啟動 YouTube 影片並開始打歌
-                </button>
-                <span style={{ fontSize: 12, color: '#94a3b8' }}>
-                  （瀏覽器需要手動點擊一次以啟用有聲播放）
-                </span>
-              </div>
-            )}
           </div>
         ) : chart.videoUrl ? (
           <video
@@ -607,7 +727,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </div>
       </div>
 
-      {/* 中層：全畫面高幀率軌道與特效 Canvas */}
+      {/* 中層：全畫面高幀率軌道、特效與多點觸控打擊 Canvas */}
       <canvas
         ref={trackCanvasRef}
         style={{
@@ -615,9 +735,50 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           inset: 0,
           width: '100%',
           height: '100%',
-          pointerEvents: 'none',
+          touchAction: 'none',
+          zIndex: 5,
         }}
       />
+
+      {/* 若 iOS / 瀏覽器阻擋 YouTube 自動播放，置於 Canvas 上層顯示一鍵啟動按鈕 */}
+      {isYouTube && ytNeedsClick && !paused && (
+        <div
+          style={{
+            position: 'absolute',
+            left: videoRect.x,
+            top: videoRect.y,
+            width: videoRect.w,
+            height: videoRect.h,
+            borderRadius: 14,
+            background: 'rgba(2, 6, 23, 0.78)',
+            backdropFilter: 'blur(6px)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            padding: 16,
+            textAlign: 'center',
+            zIndex: 25,
+          }}
+        >
+          <button
+            className="neon-btn neon-btn-primary"
+            style={{ padding: '12px 22px', fontSize: 15 }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              sharedAudioEngine.unlockForMobile();
+              ytCtrlRef.current?.play();
+              setYtNeedsClick(false);
+            }}
+          >
+            <Play size={18} fill="#fff" /> 點擊啟動 YouTube 影片並開打
+          </button>
+          <span style={{ fontSize: 12, color: '#cbd5e1' }}>
+            iPhone / 瀏覽器需要點一下解鎖影片有聲播放
+          </span>
+        </div>
+      )}
 
       {/* 頂部精簡 HUD 資訊列 */}
       <div
@@ -626,64 +787,85 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           top: 0,
           left: 0,
           right: 0,
-          height: 50,
-          padding: '0 20px',
+          height: compactHud ? 38 : 50,
+          padding: compactHud ? '0 12px' : '0 20px',
+          paddingLeft: 'max(12px, env(safe-area-inset-left))',
+          paddingRight: 'max(12px, env(safe-area-inset-right))',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           background: 'linear-gradient(180deg, rgba(2,6,23,0.92), rgba(2,6,23,0.35))',
           borderBottom: '1px solid rgba(56,189,248,0.16)',
-          zIndex: 10,
+          zIndex: 15,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: compactHud ? 8 : 14, minWidth: 0 }}>
           <button
             className="neon-btn neon-btn-ghost"
-            style={{ padding: '5px 10px', fontSize: 12 }}
+            style={{ padding: compactHud ? '3px 8px' : '5px 10px', fontSize: compactHud ? 11 : 12, flexShrink: 0 }}
             onClick={(e) => {
               e.currentTarget.blur();
               togglePause();
             }}
           >
-            <Pause size={14} /> 暫停 (ESC)
+            <Pause size={13} /> {compactHud ? '暫停' : '暫停 (ESC)'}
           </button>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-            <span className="font-display" style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
+            <span
+              className="font-display"
+              style={{
+                fontSize: compactHud ? 13 : 15,
+                fontWeight: 700,
+                color: '#f8fafc',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
               {chart.title}
             </span>
-            <span className="badge" style={{ background: 'rgba(244,63,94,0.2)', color: '#fda4af' }}>
-              {chart.difficulty} ★{chart.level}
-            </span>
+            {!portraitMobile && (
+              <span className="badge" style={{ background: 'rgba(244,63,94,0.2)', color: '#fda4af', flexShrink: 0 }}>
+                {chart.difficulty} ★{chart.level}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* 即時雙佈局快速切換按鈕 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <div className="pill-toggle">
-            <button
-              className={settings.layoutMode === 'classic-left' ? 'active' : ''}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                handleSwitchLayout('classic-left');
-              }}
-              title="經典 BM98 左側軌道佈局"
-            >
-              <PanelLeft size={13} /> BM98 單側
-            </button>
-            <button
-              className={settings.layoutMode === 'split-center' ? 'active-pink' : ''}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                handleSwitchLayout('split-center');
-              }}
-              title="左右軌道夾中間影片"
-            >
-              <Columns2 size={13} /> 雙側夾影片
-            </button>
-          </div>
+        {/* 即時雙佈局快速切換按鈕（直向手機自動上影片下軌道故隱藏） */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: compactHud ? 10 : 16, flexShrink: 0 }}>
+          {!portraitMobile && (
+            <div className="pill-toggle">
+              <button
+                style={compactHud ? { padding: '4px 8px', fontSize: 11 } : undefined}
+                className={settings.layoutMode === 'classic-left' ? 'active' : ''}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleSwitchLayout('classic-left');
+                }}
+                title="經典 BM98 左側軌道佈局"
+              >
+                <PanelLeft size={12} /> 單側
+              </button>
+              <button
+                style={compactHud ? { padding: '4px 8px', fontSize: 11 } : undefined}
+                className={settings.layoutMode === 'split-center' ? 'active-pink' : ''}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  handleSwitchLayout('split-center');
+                }}
+                title="左右軌道夾中間影片"
+              >
+                <Columns2 size={12} /> 夾影片
+              </button>
+            </div>
+          )}
 
           <div style={{ textAlign: 'right' }}>
-            <div className="font-display" style={{ fontSize: 20, fontWeight: 900, color: '#22d3ee' }}>
+            <div
+              className="font-display"
+              style={{ fontSize: compactHud ? 15 : 20, fontWeight: 900, color: '#22d3ee' }}
+            >
               {hud.score.toString().padStart(7, '0')}
             </div>
           </div>
@@ -697,22 +879,24 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           left: 0,
           right: 0,
           bottom: 0,
-          height: 76,
-          padding: '8px 22px',
+          height: compactHud ? 48 : 74,
+          padding: compactHud ? '4px 14px' : '8px 22px',
+          paddingLeft: 'max(14px, env(safe-area-inset-left))',
+          paddingRight: 'max(14px, env(safe-area-inset-right))',
           background: 'linear-gradient(0deg, rgba(2,6,23,0.96), rgba(6,10,24,0.82))',
           borderTop: '1px solid rgba(56,189,248,0.22)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 24,
-          zIndex: 10,
+          gap: compactHud ? 12 : 24,
+          zIndex: 15,
         }}
       >
         {/* 左側：Groove Gauge 50 格發光血條 */}
         <div style={{ flex: 1.4, maxWidth: 560 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 4 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, marginBottom: compactHud ? 2 : 4 }}>
             <span className="font-display" style={{ color: '#94a3b8' }}>
-              GROOVE GAUGE {settings.gaugeMode === 'bm98-normal' ? '(80% CLEAR)' : ''}
+              GROOVE GAUGE {!compactHud && settings.gaugeMode === 'bm98-normal' ? '(80% CLEAR)' : ''}
             </span>
             <span
               className="font-display"
@@ -724,9 +908,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               {Math.round(hud.gauge)}%
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 2, height: 18 }}>
+          <div style={{ display: 'flex', gap: 2, height: compactHud ? 12 : 18 }}>
             {Array.from({ length: gaugeSegments }).map((_, i) => {
-              const isClearZone = i >= 40; // 80% 過關紅區
+              const isClearZone = i >= 40;
               const active = i < filledSegments;
               const bg = active
                 ? isClearZone
@@ -754,37 +938,41 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </div>
         </div>
 
-        {/* 中間：曲目進度條 */}
-        <div style={{ flex: 1, maxWidth: 280 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginBottom: 5 }}>
-            <span>PROGRESS</span>
-            <span className="font-display">{Math.round(hud.progress * 100)}%</span>
+        {/* 中間：曲目進度條（直向窄螢幕隱藏以保留血條寬度） */}
+        {!portraitMobile && (
+          <div style={{ flex: 1, maxWidth: 260 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, color: '#94a3b8', marginBottom: compactHud ? 3 : 5 }}>
+              <span>PROGRESS</span>
+              <span className="font-display">{Math.round(hud.progress * 100)}%</span>
+            </div>
+            <div style={{ height: 5, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${hud.progress * 100}%`,
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #22d3ee, #f43f5e)',
+                }}
+              />
+            </div>
           </div>
-          <div style={{ height: 6, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
-            <div
-              style={{
-                width: `${hud.progress * 100}%`,
-                height: '100%',
-                background: 'linear-gradient(90deg, #22d3ee, #f43f5e)',
-              }}
-            />
-          </div>
-        </div>
+        )}
 
         {/* 右側：準確率與 Hi-Speed */}
-        <div style={{ display: 'flex', gap: 20, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: compactHud ? 12 : 20, alignItems: 'center', flexShrink: 0 }}>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>ACCURACY</div>
-            <div className="font-display" style={{ fontSize: 17, color: '#facc15' }}>
+            <div style={{ fontSize: 9, color: '#94a3b8' }}>ACC</div>
+            <div className="font-display" style={{ fontSize: compactHud ? 13 : 17, color: '#facc15' }}>
               {hud.accuracy.toFixed(1)}%
             </div>
           </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>HI-SPEED</div>
-            <div className="font-display" style={{ fontSize: 17, color: '#e2e8f0' }}>
-              {settings.hiSpeed.toFixed(1)}x
+          {!portraitMobile && (
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 9, color: '#94a3b8' }}>SPEED</div>
+              <div className="font-display" style={{ fontSize: compactHud ? 13 : 17, color: '#e2e8f0' }}>
+                {settings.hiSpeed.toFixed(1)}x
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 
@@ -827,12 +1015,14 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           <div
             className="glass-panel"
             style={{
-              width: 420,
+              width: 'min(420px, 92vw)',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
               borderRadius: 18,
-              padding: 24,
+              padding: 20,
               display: 'flex',
               flexDirection: 'column',
-              gap: 16,
+              gap: 14,
             }}
           >
             <div className="font-display" style={{ fontSize: 22, textAlign: 'center', color: '#22d3ee' }}>

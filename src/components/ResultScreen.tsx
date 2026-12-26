@@ -133,7 +133,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
         </div>
 
         {/* 主統計區域 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: 24 }}>
+        <div className="result-grid">
           {/* 左：分數與判定明細 */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div
