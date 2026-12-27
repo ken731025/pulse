@@ -31,17 +31,27 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     expect(ids.has('UUfakd1HyK0')).toBe(true);
     expect(ids.has('0EljVSI2Y94')).toBe(true);
 
-    // 驗證 Croatian Rhapsody 三個難度全數為 4K、4.5 秒起音且密度嚴格遞增
+    // 驗證 Croatian Rhapsody 三個難度全數為 4K、對準真實起音 2.92s、密度嚴格遞增且滿足 NORMAL ⊂ HARD ⊂ ANOTHER
     const crCharts = charts.filter((c) => c.youtubeVideoId === 'o3kuoEMyJGI');
     expect(crCharts).toHaveLength(3);
     expect(crCharts.map((c) => c.difficulty)).toEqual(['NORMAL', 'HARD', 'ANOTHER']);
     for (const cr of crCharts) {
       expect(cr.keyMode).toBe('4k');
       expect(cr.bpm).toBe(96);
-      expect(cr.notes[0].timeMs).toBeGreaterThanOrEqual(4_500);
+      expect(cr.notes[0].timeMs).toBe(2_920);
     }
     expect(crCharts[0].notes.length).toBeLessThan(crCharts[1].notes.length);
     expect(crCharts[1].notes.length).toBeLessThan(crCharts[2].notes.length);
+
+    const normalTimes = new Set(crCharts[0].notes.map((n) => n.timeMs));
+    const hardTimes = new Set(crCharts[1].notes.map((n) => n.timeMs));
+    const anotherTimes = new Set(crCharts[2].notes.map((n) => n.timeMs));
+    for (const t of normalTimes) {
+      expect(hardTimes.has(t)).toBe(true);
+    }
+    for (const t of hardTimes) {
+      expect(anotherTimes.has(t)).toBe(true);
+    }
 
     // 驗證 Flower Dance 前 26 秒太空對話留白與三難度遞增密度
     const fdCharts = charts.filter((c) => c.youtubeVideoId === '3ZIFNKYQj7g');

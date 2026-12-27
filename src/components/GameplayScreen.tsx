@@ -447,7 +447,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 if (!cancelled && durMs > 5000) {
                   setYtDurationMs(durMs);
                   // 依據真實 YouTube 片長裁切尾端超界音符，確保音樂結束前就停止落音符
-                  const tailMargin = 4500;
+                  const tailMargin = 3800;
                   const maxSongMs = Math.max(4000, durMs - chartOffsetRef.current - tailMargin);
                   engine.trimNotesAfter(maxSongMs);
                   engineP2Ref.current?.trimNotesAfter(maxSongMs);
