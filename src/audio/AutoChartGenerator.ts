@@ -64,6 +64,14 @@ const DIFFICULTY_PRESETS: Record<
     longNoteChance: 0.06,
     level: 11,
   },
+  MASTER: {
+    minGapMs: 82,
+    thresholdMultiplier: 1.0,
+    chordChance: 0.38,
+    scratchChance: 0.35,
+    longNoteChance: 0.08,
+    level: 12,
+  },
 };
 
 /**

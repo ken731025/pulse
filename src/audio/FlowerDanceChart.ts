@@ -1,4 +1,5 @@
 import type { ChartNote, DifficultyName, KeyMode, PulseChart } from '../types/chart';
+import { getFlowerDanceMasterChart } from './FlowerDanceMasterChart';
 
 const FLOWER_DANCE_VIDEO_ID = '3ZIFNKYQj7g';
 const FLOWER_DANCE_BPM = 100;
@@ -310,29 +311,32 @@ export function getFlowerDanceCharts(savedOffsets?: Record<string, number>): Pul
     },
   ];
 
-  return specs.map((sp) => {
-    const id = `yt-${FLOWER_DANCE_VIDEO_ID}-${sp.idSuffix}`;
-    return {
-      id,
-      songGroupId: `yt-${FLOWER_DANCE_VIDEO_ID}`,
-      title: 'Flower Dance',
-      subtitle: sp.subtitle,
-      artist: 'DJ OKAWARI',
-      genre: 'JAZZ HIP-HOP / PIANO',
-      sourceType: 'youtube',
-      keyMode: sp.keyMode,
-      bpm: FLOWER_DANCE_BPM,
-      durationMs: FLOWER_DANCE_DURATION_MS,
-      difficulty: sp.difficulty,
-      level: sp.level,
-      offsetMs: savedOffsets?.[id] ?? 0,
-      notes: buildFlowerDanceNotes(sp.keyMode, sp.tier),
-      bpmEvents: [{ timeMs: 0, bpm: FLOWER_DANCE_BPM, beat: 0 }],
-      bgmEvents: [],
-      bgaEvents: [],
-      youtubeVideoId: FLOWER_DANCE_VIDEO_ID,
-      thumbnailUrl: `https://i.ytimg.com/vi/${FLOWER_DANCE_VIDEO_ID}/hqdefault.jpg`,
-      coverAccent: '#f472b6',
-    };
-  });
+  return [
+    ...specs.map((sp) => {
+      const id = `yt-${FLOWER_DANCE_VIDEO_ID}-${sp.idSuffix}`;
+      return {
+        id,
+        songGroupId: `yt-${FLOWER_DANCE_VIDEO_ID}`,
+        title: 'Flower Dance',
+        subtitle: sp.subtitle,
+        artist: 'DJ OKAWARI',
+        genre: 'JAZZ HIP-HOP / PIANO',
+        sourceType: 'youtube' as const,
+        keyMode: sp.keyMode,
+        bpm: FLOWER_DANCE_BPM,
+        durationMs: FLOWER_DANCE_DURATION_MS,
+        difficulty: sp.difficulty,
+        level: sp.level,
+        offsetMs: savedOffsets?.[id] ?? 0,
+        notes: buildFlowerDanceNotes(sp.keyMode, sp.tier),
+        bpmEvents: [{ timeMs: 0, bpm: FLOWER_DANCE_BPM, beat: 0 }],
+        bgmEvents: [],
+        bgaEvents: [],
+        youtubeVideoId: FLOWER_DANCE_VIDEO_ID,
+        thumbnailUrl: `https://i.ytimg.com/vi/${FLOWER_DANCE_VIDEO_ID}/hqdefault.jpg`,
+        coverAccent: '#f472b6',
+      };
+    }),
+    getFlowerDanceMasterChart(savedOffsets),
+  ];
 }

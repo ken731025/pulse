@@ -18,10 +18,10 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     ]);
   });
 
-  it('正確收錄 Croatian Rhapsody (3張4K譜)、Flower Dance (3張譜) 與 4 首 cranky BM98 曲目 (共 14 張譜面)', () => {
+  it('正確收錄 Croatian Rhapsody (3張4K譜)、Flower Dance (4張譜含 MASTER 4K) 與 4 首 cranky BM98 曲目 (共 15 張譜面)', () => {
     expect(FEATURED_YOUTUBE_TRACKS).toHaveLength(4);
     const charts = getFeaturedYouTubeCharts();
-    expect(charts).toHaveLength(14);
+    expect(charts).toHaveLength(15);
 
     const ids = new Set(charts.map((c) => c.youtubeVideoId));
     expect(ids.has('o3kuoEMyJGI')).toBe(true);
@@ -53,14 +53,30 @@ describe('YouTubeTracks & Space Scratch Key', () => {
       expect(anotherTimes.has(t)).toBe(true);
     }
 
-    // 驗證 Flower Dance 前 26 秒太空對話留白與三難度遞增密度
+    // 驗證 Flower Dance 前 26 秒太空對話留白、四難度遞增密度與全新 MASTER 4K 神譜結構
     const fdCharts = charts.filter((c) => c.youtubeVideoId === '3ZIFNKYQj7g');
-    expect(fdCharts).toHaveLength(3);
+    expect(fdCharts).toHaveLength(4);
+    expect(fdCharts.map((c) => c.difficulty)).toEqual(['NORMAL', 'HARD', 'ANOTHER', 'MASTER']);
     for (const fd of fdCharts) {
       expect(fd.notes[0].timeMs).toBeGreaterThanOrEqual(26_000);
     }
     expect(fdCharts[0].notes.length).toBeLessThan(fdCharts[1].notes.length);
     expect(fdCharts[1].notes.length).toBeLessThan(fdCharts[2].notes.length);
+    expect(fdCharts[2].notes.length).toBeLessThan(fdCharts[3].notes.length);
+
+    const fdMaster = fdCharts[3];
+    expect(fdMaster.keyMode).toBe('4k');
+    expect(fdMaster.level).toBe(12);
+    expect(fdMaster.notes[0].timeMs).toBe(26_465);
+    // 確認包含長押 (Anchor LN / 句尾延音) 與雙押和弦 (Jump/Hand)
+    const masterLns = fdMaster.notes.filter((n) => n.endTimeMs !== undefined);
+    expect(masterLns.length).toBeGreaterThanOrEqual(40);
+    const timeBuckets = new Map<number, number>();
+    for (const n of fdMaster.notes) {
+      timeBuckets.set(n.timeMs, (timeBuckets.get(n.timeMs) ?? 0) + 1);
+    }
+    const multiHits = [...timeBuckets.values()].filter((cnt) => cnt >= 2).length;
+    expect(multiHits).toBeGreaterThanOrEqual(120);
 
     for (const c of charts) {
       expect(c.notes.length).toBeGreaterThan(100);

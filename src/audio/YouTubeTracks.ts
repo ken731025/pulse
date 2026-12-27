@@ -367,6 +367,7 @@ export function createCustomYouTubeChart(params: {
     NORMAL: 6,
     HARD: 8,
     ANOTHER: 10,
+    MASTER: 12,
   };
   const level = levelMap[params.difficulty];
   const durationMs = Math.round((params.durationSec ?? 150) * 1000);

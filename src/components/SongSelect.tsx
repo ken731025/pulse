@@ -635,6 +635,8 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                               ? '#38bdf8'
                               : c.difficulty === 'HARD'
                               ? '#fb923c'
+                              : c.difficulty === 'MASTER'
+                              ? '#c084fc'
                               : '#f43f5e',
                         }}
                       >
@@ -1422,6 +1424,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                   <option value="NORMAL">NORMAL (標準節奏)</option>
                   <option value="HARD">HARD (進階挑戰)</option>
                   <option value="ANOTHER">ANOTHER (高密魔鬼)</option>
+                  <option value="MASTER">MASTER (頂級極限)</option>
                 </select>
               </label>
             </div>
@@ -1566,6 +1569,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                   <option value="NORMAL">NORMAL</option>
                   <option value="HARD">HARD</option>
                   <option value="ANOTHER">ANOTHER</option>
+                  <option value="MASTER">MASTER</option>
                 </select>
               </label>
             </div>

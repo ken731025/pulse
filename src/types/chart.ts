@@ -1,6 +1,6 @@
 export type KeyMode = '5k+s' | '4k';
 export type LayoutMode = 'classic-left' | 'split-center';
-export type DifficultyName = 'EASY' | 'NORMAL' | 'HARD' | 'ANOTHER';
+export type DifficultyName = 'EASY' | 'NORMAL' | 'HARD' | 'ANOTHER' | 'MASTER';
 export type SourceType = 'builtin' | 'youtube' | 'media' | 'bms' | 'custom';
 export type ProceduralTheme = 'neon-rave' | 'cyber-drift' | 'midnight-groove';
 

@@ -922,6 +922,7 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
                   <option value="NORMAL">NORMAL</option>
                   <option value="HARD">HARD</option>
                   <option value="ANOTHER">ANOTHER</option>
+                  <option value="MASTER">MASTER</option>
                 </select>
                 <input
                   type="number"
