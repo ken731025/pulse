@@ -291,34 +291,34 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               >
                 PULSE
               </span>
-              <span className="font-display" style={{ fontSize: 11, color: '#94a3b8' }}>
+              <span className="font-display song-select-brand-sub" style={{ fontSize: 11, color: '#94a3b8' }}>
                 BM98 TRIBUTE // VIDEO RHYTHM ENGINE
               </span>
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="song-select-actions">
           <button
             className="neon-btn neon-btn-ghost"
             style={{ padding: '8px 14px', fontSize: 13, borderColor: 'rgba(239,68,68,0.45)', color: '#fecaca' }}
             onClick={() => setYtModalOpen(true)}
           >
-            <Youtube size={15} color="#ef4444" /> 新增 YouTube 曲目
+            <Youtube size={15} color="#ef4444" /> 新增 YouTube
           </button>
           <button
             className="neon-btn neon-btn-ghost"
             style={{ padding: '8px 14px', fontSize: 13 }}
             onClick={() => fileInputRef.current?.click()}
           >
-            <Film size={15} /> 匯入 MP4 / MP3
+            <Film size={15} /> 匯入 MP4/MP3
           </button>
           <button
             className="neon-btn neon-btn-ghost"
             style={{ padding: '8px 14px', fontSize: 13 }}
             onClick={() => folderInputRef.current?.click()}
           >
-            <FolderOpen size={15} /> 載入 BMS 曲包資料夾
+            <FolderOpen size={15} /> BMS 曲包
           </button>
           <button
             className="neon-btn neon-btn-ghost"
@@ -337,14 +337,14 @@ export const SongSelect: React.FC<SongSelectProps> = ({
             <Headphones size={15} color={settings.offsetMs !== 0 ? '#facc15' : '#38bdf8'} />
             {settings.offsetMs !== 0
               ? ` 延遲 ${settings.offsetMs > 0 ? `+${settings.offsetMs}` : settings.offsetMs}ms`
-              : ' 藍牙 / 延遲校正'}
+              : ' 延遲校正'}
           </button>
           <button
             className="neon-btn"
             style={{ padding: '8px 14px', fontSize: 13 }}
             onClick={onOpenSettings}
           >
-            <Settings size={15} /> 鍵位與設定
+            <Settings size={15} /> 設定
           </button>
         </div>
       </header>
@@ -426,19 +426,9 @@ export const SongSelect: React.FC<SongSelectProps> = ({
         style={{ zIndex: 2 }}
       >
         {/* 左欄：曲目篩選 + 拖曳提示 + 歌單列表 */}
-        <section
-          className="glass-panel"
-          style={{
-            borderRadius: 18,
-            padding: 16,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-            overflow: 'hidden',
-          }}
-        >
+        <section className="glass-panel song-list-panel">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <div className="pill-toggle">
+            <div className="pill-toggle song-filter-pills">
               {(
                 [
                   ['all', '全部曲目'],
@@ -460,8 +450,9 @@ export const SongSelect: React.FC<SongSelectProps> = ({
             <span style={{ fontSize: 12, color: '#94a3b8' }}>共 {visibleCharts.length} 張譜面</span>
           </div>
 
-          {/* 快捷拖曳區 */}
+          {/* 快捷拖曳區（窄手機螢幕自動隱藏，把空間留給歌單） */}
           <div
+            className="song-dropzone"
             onClick={() => fileInputRef.current?.click()}
             style={{
               padding: '10px 14px',
@@ -490,7 +481,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
           </div>
 
           {/* 曲目捲動清單 */}
-          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 4 }}>
+          <div className="song-list-scroll">
             {visibleCharts.length === 0 ? (
               <div
                 style={{
@@ -655,21 +646,44 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               })
             )}
           </div>
+
+          {/* 手機 / 摺疊機合蓋窄螢幕專用：選好歌直接在歌單底部一鍵開打，免捲到底！ */}
+          {activeChart && (
+            <div className="mobile-quick-play-bar">
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  className="font-display"
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    color: '#f8fafc',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {isMaskedMystery(activeChart) ? '??? 神秘盲盒' : activeChart.title}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                  {activeChart.difficulty} ★{activeChart.level} • {activeChart.keyMode.toUpperCase()}
+                </div>
+              </div>
+              <button
+                className="neon-btn neon-btn-primary"
+                style={{ padding: '8px 16px', fontSize: 13, flexShrink: 0 }}
+                onClick={() => {
+                  sharedAudioEngine.unlockForMobile();
+                  onSelectPlay(activeChart);
+                }}
+              >
+                <Play size={14} fill="#fff" /> 立即開打
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 右欄：選中曲目卡片、雙佈局即時視覺預覽、啟動遊戲 */}
-        <section
-          className="glass-panel"
-          style={{
-            borderRadius: 18,
-            padding: 20,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: 14,
-            overflowY: 'auto',
-          }}
-        >
+        <section className="glass-panel song-detail-panel">
           {activeChart ? (
             <>
               <div>
@@ -751,13 +765,15 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                           display: 'flex',
                           alignItems: 'flex-end',
                           justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 6,
                           padding: '8px 12px',
                         }}
                       >
-                        <span className="badge" style={{ background: 'rgba(239,68,68,0.88)', color: '#fff' }}>
-                          <Youtube size={12} /> YouTube 原版影片同步播映
+                        <span className="badge" style={{ background: 'rgba(239,68,68,0.88)', color: '#fff', whiteSpace: 'nowrap' }}>
+                          <Youtube size={12} /> YouTube 同步播映
                         </span>
-                        <span style={{ fontSize: 11, color: '#cbd5e1' }}>
+                        <span style={{ fontSize: 11, color: '#cbd5e1', whiteSpace: 'nowrap' }}>
                           Offset: {activeChart.offsetMs}ms（暫停可微調）
                         </span>
                       </div>
