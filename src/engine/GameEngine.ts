@@ -87,6 +87,8 @@ export class GameEngine {
   private hasNonUnitMultiplier = false;
 
   public lastJudge: JudgeEvent | null = null;
+  /** 最近一次 update() 期間產生的自動判定（漏判 POOR / 長押自然收尾 P-GREAT），每幀復用零 GC */
+  public readonly autoJudgeEvents: { lane: number; grade: JudgeGrade }[] = [];
   public lanePressed: boolean[];
   public laneFlashTime: number[];
   public scratchAngle = 0;
@@ -270,6 +272,8 @@ export class GameEngine {
    * 每幀呼叫：更新漏判音符、長押自然完成、轉盤減速動畫與血條歷程採樣
    */
   public update(songTimeMs: number, visualNowMs: number, dtSec: number): void {
+    this.autoJudgeEvents.length = 0;
+
     // 轉盤慣性旋轉動畫（支援正負方向平滑衰減回基礎慢速旋轉 0.014）
     const baseScratchVel = 0.014;
     this.scratchAngle += this.scratchVelocity * (dtSec * 60);
@@ -284,8 +288,10 @@ export class GameEngine {
         if (songTimeMs - note.timeMs > this.windows.MISS) {
           note.state = 'missed';
           this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, false);
+          this.autoJudgeEvents.push({ lane: note.lane, grade: 'POOR' });
           if (note.endTimeMs && note.endTimeMs > note.timeMs) {
             this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, true);
+            this.autoJudgeEvents.push({ lane: note.lane, grade: 'POOR' });
           }
         }
       } else if (note.state === 'holding' && note.endTimeMs) {
@@ -293,6 +299,7 @@ export class GameEngine {
         if (songTimeMs >= note.endTimeMs) {
           note.state = 'hit';
           this.applyJudge('P-GREAT', note.lane, 0, visualNowMs, true);
+          this.autoJudgeEvents.push({ lane: note.lane, grade: 'P-GREAT' });
         }
       }
 

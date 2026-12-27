@@ -189,4 +189,25 @@ describe('GameEngine', () => {
     expect(res.deltaStdDevMs!).toBeGreaterThanOrEqual(3);
     expect(res.deltaStdDevMs!).toBeLessThanOrEqual(6);
   });
+
+  it('update() 透過 autoJudgeEvents 即時回報自動漏判 POOR 與長押收尾 P-GREAT，並於下一幀清空', () => {
+    const chart = createMockChart([
+      { id: 'a1', lane: 1, timeMs: 1000 },
+      { id: 'a2', lane: 2, timeMs: 2000, endTimeMs: 2600 },
+    ]);
+    const engine = new GameEngine(chart, 'bm98-normal');
+
+    // 漏過 a1 -> 應在 autoJudgeEvents 出現 1 筆 POOR
+    engine.update(1300, 1300, 0.016);
+    expect(engine.autoJudgeEvents).toEqual([{ lane: 1, grade: 'POOR' }]);
+
+    // 下一幀無新自動判定 -> 應已清空
+    engine.update(1400, 1400, 0.016);
+    expect(engine.autoJudgeEvents).toHaveLength(0);
+
+    // 按住 a2 並跑到尾端 -> 應回報 1 筆長押收尾 P-GREAT
+    engine.handleLaneDown(2, 2000, 2000);
+    engine.update(2650, 2650, 0.016);
+    expect(engine.autoJudgeEvents).toEqual([{ lane: 2, grade: 'P-GREAT' }]);
+  });
 });

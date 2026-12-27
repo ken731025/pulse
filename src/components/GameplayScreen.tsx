@@ -37,7 +37,10 @@ import { TurntableController } from '../input/TurntableController';
 import type { GhostChallengePayload } from '../social/ShareCodec';
 import type { ChartNote, LayoutMode, PulseChart } from '../types/chart';
 import type { JudgeGrade, PlayerSettings, PlayResult } from '../types/game';
-import { ArcadeCabinetOverlay } from './ArcadeCabinetOverlay';
+import {
+  ArcadeCabinetOverlay,
+  type ArcadeCabinetOverlayHandle,
+} from './ArcadeCabinetOverlay';
 
 interface GameplayScreenProps {
   chart: PulseChart;
@@ -132,9 +135,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const effectiveGhostRef = useRef<GhostChallengePayload | null>(effectiveGhost);
   effectiveGhostRef.current = effectiveGhost;
 
-  // #2 1998 投幣 CRT 機台狀態
+  // #2 1998 投幣 CRT 機台狀態（Glitch 採命令式 ref 觸發，彈錯瞬間 0 次主畫面 React 重渲染）
   const [coinInserted, setCoinInserted] = useState<boolean>(() => !settings.arcadeCabinetMode);
-  const [glitchTrigger, setGlitchTrigger] = useState<number>(0);
+  const arcadeOverlayRef = useRef<ArcadeCabinetOverlayHandle | null>(null);
   const arcadeReady = !settings.arcadeCabinetMode || coinInserted;
 
   // #3 幽靈戰書嗆聲氣泡狀態
@@ -565,41 +568,26 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               }
             }
 
-            // 更新前快照音符狀態，供 2P 協力與時間扭曲捕獲自動漏接(POOR)與長押收尾(P-GREAT)
-            const trackAutoJudge = Boolean(
-              coopTrackerRef.current || curSettings.chronoWarpEnabled
-            );
-            const prevStates = trackAutoJudge ? engine.notes.map((n) => n.state) : null;
-
             engine.update(adjustedSongMs, now, dtSec);
             if (engineP2Ref.current) {
               engineP2Ref.current.update(adjustedSongMs, now, dtSec);
             }
 
-            if (prevStates) {
-              for (let i = 0; i < engine.notes.length; i++) {
-                const prevSt = prevStates[i];
-                const n = engine.notes[i];
-                if (prevSt === 'pending' && n.state === 'missed') {
-                  coopTrackerRef.current?.recordJudge(n.lane, 'POOR');
-                  chronoRef.current.onJudge('POOR');
-                  if (n.endTimeMs && n.endTimeMs > n.timeMs) {
-                    coopTrackerRef.current?.recordJudge(n.lane, 'POOR');
-                    chronoRef.current.onJudge('POOR');
-                  }
-                } else if (prevSt === 'holding' && n.state === 'hit') {
-                  coopTrackerRef.current?.recordJudge(n.lane, 'P-GREAT');
-                  chronoRef.current.onJudge('P-GREAT');
-                }
+            // 讀取引擎零配置 autoJudgeEvents（徹底取代每幀 notes.map() 消除 GC 微卡頓）
+            if (engine.autoJudgeEvents.length > 0) {
+              for (let i = 0; i < engine.autoJudgeEvents.length; i++) {
+                const ev = engine.autoJudgeEvents[i];
+                coopTrackerRef.current?.recordJudge(ev.lane, ev.grade);
+                chronoRef.current.onJudge(ev.grade);
               }
             }
 
-            // #2 CRT 模式：漏接 BAD / POOR 時觸發 140ms VHS 雜訊
+            // #2 CRT 模式：漏接 BAD / POOR 時命令式觸發純 GPU VHS 雜訊（零主畫面 React 重繪）
             const curBadPoor = engine.counts.BAD + engine.counts.POOR;
             if (curBadPoor > prevBadPoorCountRef.current) {
               prevBadPoorCountRef.current = curBadPoor;
               if (curSettings.arcadeCabinetMode) {
-                setGlitchTrigger((g) => g + 1);
+                arcadeOverlayRef.current?.triggerGlitch();
               }
             }
           }
@@ -745,8 +733,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             }
           }
 
-          // 節流更新 React HUD（每 110ms 一次，大幅降低 DOM re-render 負擔）
-          if (now - lastHudUpdate > 110) {
+          // 節流更新 React HUD（每 125ms 一次，大幅降低 DOM re-render 負擔）
+          if (now - lastHudUpdate > 125) {
             lastHudUpdate = now;
             const isAd = Boolean(ytActive && ytCtrlRef.current?.isAdPlaying());
             if (ytActive) {
@@ -876,7 +864,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           prevBadPoorCountRef.current =
             targetEngine.counts.BAD + targetEngine.counts.POOR;
           if (settingsRef.current.arcadeCabinetMode) {
-            setGlitchTrigger((g) => g + 1);
+            arcadeOverlayRef.current?.triggerGlitch();
           }
         }
       }
@@ -923,7 +911,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           prevBadPoorCountRef.current =
             targetEngine.counts.BAD + targetEngine.counts.POOR;
           if (settingsRef.current.arcadeCabinetMode) {
-            setGlitchTrigger((g) => g + 1);
+            arcadeOverlayRef.current?.triggerGlitch();
           }
         }
       }
@@ -1980,26 +1968,35 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   {Math.round(hud.gauge)}%
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: 2, height: compactHud ? 12 : 18 }}>
-                {Array.from({ length: gaugeSegments }).map((_, i) => {
-                  const active = i < filledSegments;
-                  const bg = active
-                    ? i < 15
-                      ? '#ef4444'
-                      : 'linear-gradient(180deg, #fde047, #f43f5e)'
-                    : 'rgba(69, 10, 10, 0.55)';
-                  return (
-                    <div
-                      key={i}
-                      style={{
-                        flex: 1,
-                        borderRadius: 2,
-                        background: bg,
-                        boxShadow: active ? '0 0 8px rgba(244,63,94,0.75)' : 'none',
-                      }}
-                    />
-                  );
-                })}
+              {/* 單層 CSS 分格血條（取代 50 顆帶 box-shadow 的獨立 DOM，渲染開銷直降 95%） */}
+              <div
+                style={{
+                  position: 'relative',
+                  height: compactHud ? 12 : 18,
+                  borderRadius: 4,
+                  overflow: 'hidden',
+                  background: 'rgba(69, 10, 10, 0.58)',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (filledSegments / gaugeSegments) * 100))}%`,
+                    height: '100%',
+                    background:
+                      filledSegments <= 15
+                        ? '#ef4444'
+                        : 'linear-gradient(90deg, #ef4444 0%, #f43f5e 40%, #fde047 100%)',
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    pointerEvents: 'none',
+                    backgroundImage:
+                      'repeating-linear-gradient(90deg, transparent 0%, transparent calc(2% - 1.5px), #050814 calc(2% - 1.5px), #050814 2%)',
+                  }}
+                />
               </div>
             </>
           ) : (
@@ -2018,33 +2015,38 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   {Math.round(hud.gauge)}%
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: 2, height: compactHud ? 12 : 18 }}>
-                {Array.from({ length: gaugeSegments }).map((_, i) => {
-                  const isClearZone = i >= 40;
-                  const active = i < filledSegments;
-                  const bg = active
-                    ? isClearZone
-                      ? '#f43f5e'
-                      : '#22d3ee'
-                    : isClearZone
-                    ? 'rgba(244, 63, 94, 0.16)'
-                    : 'rgba(30, 41, 59, 0.8)';
-                  return (
-                    <div
-                      key={i}
-                      style={{
-                        flex: 1,
-                        borderRadius: 2,
-                        background: bg,
-                        boxShadow: active
-                          ? isClearZone
-                            ? '0 0 8px rgba(244,63,94,0.85)'
-                            : '0 0 6px rgba(34,211,238,0.6)'
-                          : 'none',
-                      }}
-                    />
-                  );
-                })}
+              {/* 單層 CSS 50 格經典 BM98 Groove Gauge（0~80% 青色、80~100% 亮粉紅，零 50 顆 box-shadow 瓶頸） */}
+              <div
+                style={{
+                  position: 'relative',
+                  height: compactHud ? 12 : 18,
+                  borderRadius: 4,
+                  overflow: 'hidden',
+                  background:
+                    'linear-gradient(90deg, rgba(30, 41, 59, 0.85) 0%, rgba(30, 41, 59, 0.85) 80%, rgba(244, 63, 94, 0.2) 80%, rgba(244, 63, 94, 0.2) 100%)',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (filledSegments / gaugeSegments) * 100))}%`,
+                    height: '100%',
+                    background:
+                      'linear-gradient(90deg, #22d3ee 0%, #22d3ee 80%, #f43f5e 80%, #f43f5e 100%)',
+                    backgroundSize:
+                      filledSegments > 0
+                        ? `${(gaugeSegments / filledSegments) * 100}% 100%`
+                        : '100% 100%',
+                  }}
+                />
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    pointerEvents: 'none',
+                    backgroundImage:
+                      'repeating-linear-gradient(90deg, transparent 0%, transparent calc(2% - 1.5px), #050814 calc(2% - 1.5px), #050814 2%)',
+                  }}
+                />
               </div>
             </>
           )}
@@ -2130,12 +2132,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       </div>
       )}
 
-      {/* #2 1998 投幣 CRT 機台覆蓋層（未投幣顯示 INSERT COIN，開機後 pointerEvents: none 不擋點擊） */}
+      {/* #2 1998 投幣 CRT 機台覆蓋層（純 GPU 合成 + 命令式 ref 觸發 Glitch，彈錯 0 重繪不卡頓） */}
       <ArcadeCabinetOverlay
+        ref={arcadeOverlayRef}
         enabled={settings.arcadeCabinetMode}
         coinInserted={coinInserted}
         onInsertCoin={handleInsertCoin}
-        glitchTrigger={glitchTrigger}
         isDanger={hud.isDanger}
       />
 

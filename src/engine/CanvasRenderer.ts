@@ -121,6 +121,10 @@ export class CanvasRenderer {
   private particles: HitParticle[] = [];
   private lastJudgeId = -1;
   private lastJudgeIdP2 = -1;
+  private cachedBorderGradKey = '';
+  private cachedBorderGrad: CanvasGradient | null = null;
+  private cachedPanelGradKey = '';
+  private cachedPanelGrad: CanvasGradient | null = null;
 
   public spawnHitBurst(
     laneX: number,
@@ -711,12 +715,18 @@ export class CanvasRenderer {
         ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
         ctx.fillRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
 
-        // 霓虹側邊框發光
-        const borderGrad = ctx.createLinearGradient(0, layout.trackTop, 0, layout.judgeY + layout.keyDeckHeight);
-        borderGrad.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
-        borderGrad.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
-        borderGrad.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
-        ctx.strokeStyle = borderGrad;
+        // 霓虹側邊框發光（快取漸層，避免每幀重複建立 CanvasGradient）
+        const borderBottom = layout.judgeY + layout.keyDeckHeight;
+        const borderKey = `${layout.trackTop}:${borderBottom}`;
+        if (this.cachedBorderGradKey !== borderKey || !this.cachedBorderGrad) {
+          const g = ctx.createLinearGradient(0, layout.trackTop, 0, borderBottom);
+          g.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
+          g.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
+          g.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
+          this.cachedBorderGradKey = borderKey;
+          this.cachedBorderGrad = g;
+        }
+        ctx.strokeStyle = this.cachedBorderGrad;
         ctx.lineWidth = 2;
         ctx.strokeRect(grp.x, layout.trackTop, grp.w, trackHeight + layout.keyDeckHeight);
       }
@@ -762,23 +772,29 @@ export class CanvasRenderer {
       ctx.lineTo(lg.x, layout.judgeY);
       ctx.stroke();
 
-      // 按鍵光柱 (Key Beam)
+      // 按鍵光柱 (Key Beam：3 段純色透明度疊層，零每幀 createLinearGradient 分配)
       const isDown = engine.lanePressed[lg.lane];
       const sinceFlash = visualNowMs - engine.laneFlashTime[lg.lane];
-      const beamAlpha = isDown ? 0.55 : Math.max(0, 0.42 * (1 - sinceFlash / 140));
+      const beamAlpha = isDown ? 0.52 : Math.max(0, 0.4 * (1 - sinceFlash / 140));
 
       if (beamAlpha > 0.01) {
         const beamH = Math.min(trackHeight, isClassic ? 210 : 260);
-        const grad = ctx.createLinearGradient(0, layout.judgeY, 0, layout.judgeY - beamH);
-        const beamColor = lg.isScratch
-          ? `rgba(244, 63, 94, ${beamAlpha})`
+        const rgb = lg.isScratch
+          ? '244, 63, 94'
           : lg.isBlueKey
-          ? `rgba(56, 189, 248, ${beamAlpha})`
-          : `rgba(226, 232, 240, ${beamAlpha * 0.88})`;
-        grad.addColorStop(0, beamColor);
-        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(lg.x + 1, layout.judgeY - beamH, lg.width - 2, beamH);
+          ? '56, 189, 248'
+          : '226, 232, 240';
+        const baseA = lg.isScratch || lg.isBlueKey ? beamAlpha : beamAlpha * 0.88;
+        const bx = lg.x + 1;
+        const bw = lg.width - 2;
+        const seg1 = Math.round(beamH * 0.34);
+        const seg2 = Math.round(beamH * 0.68);
+        ctx.fillStyle = `rgba(${rgb}, ${(baseA * 0.22).toFixed(3)})`;
+        ctx.fillRect(bx, layout.judgeY - beamH, bw, beamH - seg2);
+        ctx.fillStyle = `rgba(${rgb}, ${(baseA * 0.54).toFixed(3)})`;
+        ctx.fillRect(bx, layout.judgeY - seg2, bw, seg2 - seg1);
+        ctx.fillStyle = `rgba(${rgb}, ${baseA.toFixed(3)})`;
+        ctx.fillRect(bx, layout.judgeY - seg1, bw, seg1);
       }
     }
 
@@ -834,7 +850,24 @@ export class CanvasRenderer {
     ctx.clip();
 
     const noteH = isClassic ? 8 : settings.hideVideo ? 18 : 15;
-    for (const note of engine.notes) {
+    // 二分搜尋定位可見視窗起始索引（往前多留 3.5 秒確保長押尾帶不被截斷），超出畫面頂端立刻跳出
+    const allNotes = engine.notes;
+    const minSearchMs = songTimeMs - 3500;
+    const maxVisibleMs = songTimeMs + (trackHeight + 60) / pxPerMs;
+    let lo = 0;
+    let hi = allNotes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (allNotes[mid].timeMs < minSearchMs) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+
+    for (let ni = lo; ni < allNotes.length; ni++) {
+      const note = allNotes[ni];
+      if (note.timeMs > maxVisibleMs) break;
       if (note.state === 'hit') continue;
       const lg = laneMap.get(note.lane);
       if (!lg) continue;
@@ -1082,16 +1115,22 @@ export class CanvasRenderer {
         ? bindings['5k+s'].lanes.map(formatKeyCode)
         : bindings['4k'].lanes.map(formatKeyCode);
 
-    // 1. 每個群組底部的銀灰街機機台面板 + 迷你 EQ 飾板
+    // 1. 每個群組底部的銀灰街機機台面板 + 迷你 EQ 飾板（快取漸層零每幀分配）
+    const panelKey = `${deckTop}:${deckH}`;
+    if (this.cachedPanelGradKey !== panelKey || !this.cachedPanelGrad) {
+      const pg = ctx.createLinearGradient(0, deckTop, 0, deckTop + deckH);
+      pg.addColorStop(0, '#cbd5e1');
+      pg.addColorStop(0.18, '#94a3b8');
+      pg.addColorStop(0.72, '#64748b');
+      pg.addColorStop(1, '#334155');
+      this.cachedPanelGradKey = panelKey;
+      this.cachedPanelGrad = pg;
+    }
+
     for (const grp of layout.groups) {
       const gx = grp.x + 2;
       const gw = grp.w - 4;
-      const panelGrad = ctx.createLinearGradient(0, deckTop, 0, deckTop + deckH);
-      panelGrad.addColorStop(0, '#cbd5e1');
-      panelGrad.addColorStop(0.18, '#94a3b8');
-      panelGrad.addColorStop(0.72, '#64748b');
-      panelGrad.addColorStop(1, '#334155');
-      ctx.fillStyle = panelGrad;
+      ctx.fillStyle = this.cachedPanelGrad;
       ctx.fillRect(gx, deckTop, gw, deckH);
 
       // 機殼頂高光與暗槽邊

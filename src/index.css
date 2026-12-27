@@ -375,8 +375,87 @@ select {
   inset: 0;
   pointer-events: none;
   z-index: 12;
-  box-shadow: inset 0 0 70px rgba(244, 63, 94, 0.72), inset 0 0 22px rgba(239, 68, 68, 0.95);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    transparent 56%,
+    rgba(244, 63, 94, 0.24) 84%,
+    rgba(225, 29, 72, 0.56) 100%
+  );
+  will-change: opacity;
+  transform: translateZ(0);
+  contain: strict;
   animation: dangerPulse 0.72s ease-in-out infinite;
+}
+
+/* 1998 CRT 機台純 GPU 合成動畫（嚴格僅動畫 transform + opacity，零 box-shadow/filter Repaint） */
+@keyframes pulse-crt-blink {
+  0%, 48% { opacity: 1; }
+  50%, 96% { opacity: 0.28; }
+  100% { opacity: 1; }
+}
+
+@keyframes pulse-crt-beam-open {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(0.02) scaleY(0.006);
+  }
+  34% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(0.008);
+  }
+  72% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scaleX(1) scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scaleX(1.02) scaleY(1.02);
+  }
+}
+
+@keyframes pulse-crt-flash-bg {
+  0% { opacity: 0.96; }
+  45% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+
+@keyframes pulse-vhs-glitch-band {
+  0% {
+    opacity: 0.78;
+    transform: translate3d(-4px, 0, 0);
+  }
+  40% {
+    opacity: 0.65;
+    transform: translate3d(5px, -1px, 0);
+  }
+  75% {
+    opacity: 0.45;
+    transform: translate3d(-3px, 1px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pulse-rgb-edge-flash {
+  0% {
+    opacity: 0.85;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 0.55;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pulse-danger-vignette {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.78; }
 }
 
 .shutter-door-top {
