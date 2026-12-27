@@ -1768,124 +1768,184 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       </div>
       )}
 
-      {/* #8 時間扭曲雙刃劍：左右下角觸控技能鈕（iPhone & 桌機皆可點擊或按 Q/E 觸發） */}
+      {/* #8 時間扭曲雙刃劍：收攏至上方／影片緣安全區，徹底遠離底部所有打擊按鍵（熱鍵 Q/E 照常可用） */}
       {settings.chronoWarpEnabled &&
         arcadeReady &&
         !isTabletop180 &&
         !paused &&
         !closedResult &&
-        !loadingMsg && (
-          <>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                e.currentTarget.blur();
-                toggleChronoWarp('bullet');
-              }}
-              style={{
+        !loadingMsg && (() => {
+          const placeTopRight =
+            !portraitMobile && (settings.hideVideo || settings.layoutMode === 'classic-left');
+          const portraitBelowVideoTop =
+            portraitMobile && !settings.hideVideo && videoRect.h > 48
+              ? videoRect.y + videoRect.h - 34
+              : compactHud
+              ? 42
+              : 54;
+          const wrapperStyle: React.CSSProperties = placeTopRight
+            ? {
                 position: 'absolute',
-                left: 'max(10px, env(safe-area-inset-left))',
-                bottom: compactHud ? 54 : 82,
+                top: compactHud ? 42 : 56,
+                right: 'max(14px, env(safe-area-inset-right))',
                 zIndex: 20,
-                padding: compactHud ? '5px 9px' : '7px 11px',
-                borderRadius: 11,
-                border: `1.5px solid ${
-                  hud.chronoState === 'bullet'
-                    ? '#38bdf8'
-                    : hud.chronoCanActivate
-                    ? 'rgba(56,189,248,0.5)'
-                    : 'rgba(100,116,139,0.35)'
-                }`,
-                background:
-                  hud.chronoState === 'bullet'
-                    ? 'rgba(14, 165, 233, 0.36)'
-                    : 'rgba(2, 6, 23, 0.82)',
-                boxShadow:
-                  hud.chronoState === 'bullet' ? '0 0 18px rgba(56,189,248,0.65)' : 'none',
-                color: hud.chronoCanActivate || hud.chronoState === 'bullet' ? '#e0f2fe' : '#64748b',
-                cursor: 'pointer',
                 display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-start',
-                gap: 3,
-                minWidth: compactHud ? 88 : 112,
-                touchAction: 'manipulation',
-              }}
-              title="子彈時間 0.75x 拆彈（熱鍵 Q，得分 0.7x）"
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: compactHud ? 10 : 11.5, fontWeight: 800 }}>
-                <Snowflake size={12} color="#38bdf8" />
-                <span className="font-display">0.75x [Q]</span>
-              </div>
-              <div style={{ width: '100%', height: 4, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
-                <div
-                  style={{
-                    width: `${Math.round(hud.chronoEnergy)}%`,
-                    height: '100%',
-                    background: '#38bdf8',
-                  }}
-                />
-              </div>
-            </button>
+                alignItems: 'center',
+                gap: 6,
+              }
+            : {
+                position: 'absolute',
+                top: portraitBelowVideoTop,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 20,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              };
 
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                e.currentTarget.blur();
-                toggleChronoWarp('overclock');
-              }}
-              style={{
-                position: 'absolute',
-                right: 'max(10px, env(safe-area-inset-right))',
-                bottom: compactHud ? 54 : 82,
-                zIndex: 20,
-                padding: compactHud ? '5px 9px' : '7px 11px',
-                borderRadius: 11,
-                border: `1.5px solid ${
-                  hud.chronoState === 'overclock'
-                    ? '#facc15'
-                    : hud.chronoCanActivate
-                    ? 'rgba(250,204,21,0.5)'
-                    : 'rgba(100,116,139,0.35)'
-                }`,
-                background:
-                  hud.chronoState === 'overclock'
-                    ? 'rgba(234, 179, 8, 0.34)'
-                    : 'rgba(2, 6, 23, 0.82)',
-                boxShadow:
-                  hud.chronoState === 'overclock' ? '0 0 18px rgba(250,204,21,0.65)' : 'none',
-                color:
-                  hud.chronoCanActivate || hud.chronoState === 'overclock' ? '#fef08a' : '#64748b',
-                cursor: 'pointer',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-end',
-                gap: 3,
-                minWidth: compactHud ? 88 : 112,
-                touchAction: 'manipulation',
-              }}
-              title="超頻暴走 1.25x（熱鍵 E，得分 1.5x 突破百萬分）"
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: compactHud ? 10 : 11.5, fontWeight: 800 }}>
-                <Flame size={12} color="#facc15" />
-                <span className="font-display">1.25x [E]</span>
-              </div>
-              <div style={{ width: '100%', height: 4, borderRadius: 99, background: 'rgba(30,41,59,0.9)', overflow: 'hidden' }}>
+          return (
+            <div style={wrapperStyle}>
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                  toggleChronoWarp('bullet');
+                }}
+                style={{
+                  padding: compactHud || portraitMobile ? '4px 8px' : '5px 10px',
+                  borderRadius: 9,
+                  border: `1.5px solid ${
+                    hud.chronoState === 'bullet'
+                      ? '#38bdf8'
+                      : hud.chronoCanActivate
+                      ? 'rgba(56,189,248,0.52)'
+                      : 'rgba(100,116,139,0.35)'
+                  }`,
+                  background:
+                    hud.chronoState === 'bullet'
+                      ? 'rgba(14, 165, 233, 0.42)'
+                      : 'rgba(2, 6, 23, 0.78)',
+                  color:
+                    hud.chronoCanActivate || hud.chronoState === 'bullet' ? '#e0f2fe' : '#64748b',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: 2,
+                  minWidth: compactHud || portraitMobile ? 76 : 94,
+                  touchAction: 'manipulation',
+                }}
+                title="子彈時間 0.75x 拆彈（熱鍵 Q，得分 0.7x）"
+              >
                 <div
                   style={{
-                    width: `${Math.round(hud.chronoEnergy)}%`,
-                    height: '100%',
-                    background: 'linear-gradient(90deg, #f97316, #facc15)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: compactHud || portraitMobile ? 10 : 11,
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
                   }}
-                />
-              </div>
-            </button>
-          </>
-        )}
+                >
+                  <Snowflake size={11} color="#38bdf8" />
+                  <span className="font-display">
+                    {portraitMobile ? '0.75x' : '0.75x [Q]'}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: 3,
+                    borderRadius: 99,
+                    background: 'rgba(30,41,59,0.9)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.round(hud.chronoEnergy)}%`,
+                      height: '100%',
+                      background: '#38bdf8',
+                    }}
+                  />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                  toggleChronoWarp('overclock');
+                }}
+                style={{
+                  padding: compactHud || portraitMobile ? '4px 8px' : '5px 10px',
+                  borderRadius: 9,
+                  border: `1.5px solid ${
+                    hud.chronoState === 'overclock'
+                      ? '#facc15'
+                      : hud.chronoCanActivate
+                      ? 'rgba(250,204,21,0.52)'
+                      : 'rgba(100,116,139,0.35)'
+                  }`,
+                  background:
+                    hud.chronoState === 'overclock'
+                      ? 'rgba(234, 179, 8, 0.38)'
+                      : 'rgba(2, 6, 23, 0.78)',
+                  color:
+                    hud.chronoCanActivate || hud.chronoState === 'overclock'
+                      ? '#fef08a'
+                      : '#64748b',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-end',
+                  gap: 2,
+                  minWidth: compactHud || portraitMobile ? 76 : 94,
+                  touchAction: 'manipulation',
+                }}
+                title="超頻暴走 1.25x（熱鍵 E，得分 1.5x 突破百萬分）"
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    fontSize: compactHud || portraitMobile ? 10 : 11,
+                    fontWeight: 800,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Flame size={11} color="#facc15" />
+                  <span className="font-display">
+                    {portraitMobile ? '1.25x' : '1.25x [E]'}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    width: '100%',
+                    height: 3,
+                    borderRadius: 99,
+                    background: 'rgba(30,41,59,0.9)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.round(hud.chronoEnergy)}%`,
+                      height: '100%',
+                      background: 'linear-gradient(90deg, #f97316, #facc15)',
+                    }}
+                  />
+                </div>
+              </button>
+            </div>
+          );
+        })()}
 
       {/* 底部經典 BM98 Groove Gauge 街機儀表板（平板 180° 模式隱藏） */}
       {!isTabletop180 && (
