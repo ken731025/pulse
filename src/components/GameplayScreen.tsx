@@ -1394,6 +1394,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             ref={videoRef}
             src={chart.videoUrl}
             playsInline
+            muted={Boolean(chart.audioUrl)}
             preload="auto"
             style={{
               width: '100%',

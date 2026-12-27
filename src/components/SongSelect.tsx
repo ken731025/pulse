@@ -770,8 +770,25 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                           padding: '8px 12px',
                         }}
                       >
-                        <span className="badge" style={{ background: 'rgba(239,68,68,0.88)', color: '#fff', whiteSpace: 'nowrap' }}>
-                          <Youtube size={12} /> YouTube 同步播映
+                        <span
+                          className="badge"
+                          style={{
+                            background: activeChart.youtubeVideoId
+                              ? 'rgba(239,68,68,0.88)'
+                              : 'rgba(14,165,233,0.88)',
+                            color: '#fff',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {activeChart.youtubeVideoId ? (
+                            <>
+                              <Youtube size={12} /> YouTube 同步播映
+                            </>
+                          ) : (
+                            <>
+                              <Film size={12} /> BM98 原版 BGA 同步播映
+                            </>
+                          )}
                         </span>
                         <span style={{ fontSize: 11, color: '#cbd5e1', whiteSpace: 'nowrap' }}>
                           Offset: {activeChart.offsetMs}ms（暫停可微調）

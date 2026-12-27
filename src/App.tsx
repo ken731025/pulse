@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bomb, Play, ShieldAlert, X } from 'lucide-react';
 import { sharedAudioEngine } from './audio/AudioEngine';
+import { getJ219Charts } from './audio/J219Chart';
 import { getBuiltinDemoCharts } from './audio/SynthDemoTracks';
 import { loadYouTubeIframeApi } from './audio/YouTubeClock';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
@@ -79,6 +80,7 @@ function findMatchingChartForGhost(
 export const App: React.FC = () => {
   const [view, setView] = useState<ScreenView>('select');
   const [charts, setCharts] = useState<PulseChart[]>(() => [
+    ...getJ219Charts(),
     ...getFeaturedYouTubeCharts(loadChartOffsets()),
     ...getBuiltinDemoCharts(),
   ]);
