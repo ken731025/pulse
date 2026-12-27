@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bomb, Play, ShieldAlert, X } from 'lucide-react';
 import { sharedAudioEngine } from './audio/AudioEngine';
 import { getBuiltinDemoCharts } from './audio/SynthDemoTracks';
+import { loadYouTubeIframeApi } from './audio/YouTubeClock';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
 import { ChartEditor } from './components/ChartEditor';
 import { GameplayScreen } from './components/GameplayScreen';
@@ -105,8 +106,9 @@ export const App: React.FC = () => {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  // 初始化載入 IndexedDB 最佳紀錄與已儲存的自訂譜面
+  // 初始化載入 IndexedDB 最佳紀錄、已儲存自訂譜面，並背景預熱 YouTube IFrame API
   useEffect(() => {
+    void loadYouTubeIframeApi().catch(() => {});
     void (async () => {
       const [recs, customList] = await Promise.all([
         getAllBestRecords(),

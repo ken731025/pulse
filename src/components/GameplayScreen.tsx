@@ -172,6 +172,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   const [ytStatus, setYtStatus] = useState<YouTubePlayerStatus>('loading');
   const [ytNeedsClick, setYtNeedsClick] = useState(false);
+  const ytNeedsClickRef = useRef(false);
+  ytNeedsClickRef.current = ytNeedsClick;
+  const prevAdActiveRef = useRef(false);
   const [ytDurationMs, setYtDurationMs] = useState(chart.durationMs);
   const ytDurationRef = useRef(chart.durationMs);
   ytDurationRef.current = ytDurationMs;
@@ -432,10 +435,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 } else if (st === 'ready') {
                   setLoadingMsg('');
                   autoplayTimer = window.setTimeout(() => {
-                    if (!cancelled && ytCtrl.getStatus() !== 'playing') {
+                    if (cancelled) return;
+                    const rawSt = ytCtrl.getRawPlayerState();
+                    // 僅在真的被瀏覽器阻擋（非播放、非緩衝、非廣告中）時才顯示輕量啟動提示
+                    if (!ytCtrl.isAdPlaying() && rawSt !== 1 && rawSt !== 3) {
                       setYtNeedsClick(true);
                     }
-                  }, 1400);
+                  }, 2200);
                 } else if (st === 'ended' && !finishedRef.current) {
                   finishedRef.current = true;
                   onComplete(buildFinalPlayResult(engine));
@@ -453,7 +459,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   engineP2Ref.current?.trimNotesAfter(maxSongMs);
                 }
               },
-            }
+            },
+            true,
+            chart.durationMs / 1000
           );
           if (cancelled) {
             ytCtrl.destroy();
@@ -741,7 +749,21 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           if (now - lastHudUpdate > 110) {
             lastHudUpdate = now;
             const isAd = Boolean(ytActive && ytCtrlRef.current?.isAdPlaying());
-            if (ytActive) setAdActive(isAd);
+            if (ytActive) {
+              setAdActive(isAd);
+              const rawSt = ytCtrlRef.current?.getRawPlayerState() ?? -1;
+              if (isAd || rawSt === 1) {
+                setYtNeedsClick(false);
+              }
+              // 廣告剛略過／結束切回正片瞬間，主動將鍵盤焦點拉回遊戲視窗，立刻可接音符！
+              if (prevAdActiveRef.current && !isAd) {
+                if (document.activeElement?.tagName === 'IFRAME') {
+                  (document.activeElement as HTMLElement).blur();
+                }
+                window.focus();
+              }
+              prevAdActiveRef.current = isAd;
+            }
             const untilFirstMs = firstNoteMsRef.current - adjustedSongMs;
             if (!isAd && clockRunning && untilFirstMs > 1800 && firstNoteMsRef.current >= 5000) {
               setIntroCountdownSec(Math.ceil(untilFirstMs / 1000));
@@ -979,6 +1001,22 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
       if (pausedRef.current || finishedRef.current || !arcadeReady) return;
 
+      // 若瀏覽器暫停了 YouTube 自動開播，玩家按任意打歌鍵 / Space / Enter 即可直接解鎖開播，免移滑鼠！
+      if (isYouTube && ytNeedsClickRef.current && !e.repeat) {
+        const isActionKey =
+          e.code === 'Space' ||
+          e.code === 'Enter' ||
+          codeToLane(e.code) !== -1 ||
+          Boolean(getVersusKeyToPlayerLane(e.code));
+        if (isActionKey) {
+          e.preventDefault();
+          sharedAudioEngine.unlockForMobile();
+          ytCtrlRef.current?.unlockAndPlay(settingsRef.current.masterVolume);
+          setYtNeedsClick(false);
+          return;
+        }
+      }
+
       // #5 雙人左右 PK / 平板 180° 鍵盤對映
       const curParty = settingsRef.current.partyMode;
       if (curParty === 'versus-split' || curParty === 'tabletop-180') {
@@ -1013,6 +1051,22 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (pausedRef.current || finishedRef.current || !arcadeReady) return;
+
+      // 若瀏覽器暫停了 YouTube 自動開播，玩家按任意打歌鍵 / Space / Enter 即可直接解鎖開播，免移滑鼠！
+      if (isYouTube && ytNeedsClickRef.current && !e.repeat) {
+        const isActionKey =
+          e.code === 'Space' ||
+          e.code === 'Enter' ||
+          codeToLane(e.code) !== -1 ||
+          Boolean(getVersusKeyToPlayerLane(e.code));
+        if (isActionKey) {
+          e.preventDefault();
+          sharedAudioEngine.unlockForMobile();
+          ytCtrlRef.current?.unlockAndPlay(settingsRef.current.masterVolume);
+          setYtNeedsClick(false);
+          return;
+        }
+      }
       const curParty = settingsRef.current.partyMode;
       if (curParty === 'versus-split' || curParty === 'tabletop-180') {
         const versusMap = getVersusKeyToPlayerLane(e.code);
@@ -1246,21 +1300,36 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         overflow: 'hidden',
       }}
     >
-      {/* 底層：影片 / BGA 播放區（隱藏影片時保留在背景以維持不斷音播放，不卸載 iframe/video！） */}
+      {/* 底層：影片 / BGA 播放區（隱藏影片時保留在背景以維持不斷音；遇廣告時暫時浮現供點略過，播完自動還原！） */}
       <div
         style={
           settings.hideVideo
-            ? {
-                position: 'absolute',
-                left: 0,
-                top: 0,
-                width: 240,
-                height: 135,
-                opacity: 0,
-                pointerEvents: 'none',
-                overflow: 'hidden',
-                zIndex: 0,
-              }
+            ? isYouTube && adActive
+              ? {
+                  position: 'absolute',
+                  left: '50%',
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  width: 'min(560px, 88vw)',
+                  height: 'min(315px, 50vh)',
+                  borderRadius: 14,
+                  overflow: 'hidden',
+                  border: '2px solid rgba(250, 204, 21, 0.85)',
+                  boxShadow: '0 12px 48px rgba(0, 0, 0, 0.78)',
+                  background: '#000',
+                  zIndex: 24,
+                }
+              : {
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  width: 240,
+                  height: 135,
+                  opacity: 0,
+                  pointerEvents: 'none',
+                  overflow: 'hidden',
+                  zIndex: 0,
+                }
             : {
                 position: 'absolute',
                 left: videoRect.x,
@@ -1285,7 +1354,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 height: '100%',
               }}
             />
-            {settings.videoBrightness < 0.99 && (
+            {/* 廣告播放時自動撤除暗幕（100% 清晰好按略過），正片自動還原亮度 */}
+            {settings.videoBrightness < 0.99 && !adActive && (
               <div
                 style={{
                   position: 'absolute',
@@ -1422,73 +1492,50 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         ))}
       </div>
 
-      {/* 若 iOS / 瀏覽器阻擋 YouTube 自動播放，置於 Canvas 上層顯示一鍵啟動按鈕 */}
-      {isYouTube && ytNeedsClick && !paused && (
+      {/* 若 iOS / 瀏覽器嚴格阻擋自動播放，僅顯示不擋影片與略過按鈕的精簡浮動膠囊（零毛玻璃、支援鍵盤任意鍵直接啟動） */}
+      {isYouTube && ytNeedsClick && !adActive && !paused && (
         <div
           style={{
             position: 'absolute',
-            left: videoRect.x,
-            top: videoRect.y,
-            width: videoRect.w,
-            height: videoRect.h,
-            borderRadius: 14,
-            background: 'rgba(2, 6, 23, 0.78)',
-            backdropFilter: 'blur(6px)',
+            top: compactHud ? 48 : 66,
+            left: '50%',
+            transform: 'translateX(-50%)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
-            justifyContent: 'center',
-            gap: 10,
-            padding: 16,
-            textAlign: 'center',
+            gap: 6,
             zIndex: 25,
+            pointerEvents: 'none',
           }}
         >
           <button
             className="neon-btn neon-btn-primary"
-            style={{ padding: '12px 22px', fontSize: 15 }}
+            style={{
+              padding: '10px 20px',
+              fontSize: 14,
+              pointerEvents: 'auto',
+              boxShadow: '0 8px 28px rgba(244, 63, 94, 0.45)',
+            }}
             onClick={(e) => {
               e.currentTarget.blur();
               sharedAudioEngine.unlockForMobile();
-              ytCtrlRef.current?.play();
+              ytCtrlRef.current?.unlockAndPlay(settingsRef.current.masterVolume);
               setYtNeedsClick(false);
             }}
           >
-            <Play size={18} fill="#fff" /> 點擊啟動 YouTube 影片並開打
+            <Play size={16} fill="#fff" /> 點擊或按任意打歌鍵啟動影片
           </button>
-          <span style={{ fontSize: 12, color: '#cbd5e1' }}>
-            iPhone / 瀏覽器需要點一下解鎖影片有聲播放
-          </span>
-        </div>
-      )}
-
-      {/* 若隱藏影片時遇到 YouTube 廣告，提供一鍵暫時顯示影片按鈕以便按略過 */}
-      {isYouTube && settings.hideVideo && adActive && !paused && (
-        <div
-          style={{
-            position: 'absolute',
-            top: compactHud ? 46 : 62,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 24,
-          }}
-        >
-          <button
-            className="neon-btn"
+          <span
             style={{
-              padding: '6px 14px',
-              fontSize: 12,
-              background: 'rgba(234, 179, 8, 0.92)',
-              color: '#0f172a',
-              borderColor: '#fde047',
-            }}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onUpdateSettings({ ...settings, hideVideo: false });
+              fontSize: 11,
+              color: '#e2e8f0',
+              background: 'rgba(2, 6, 23, 0.82)',
+              padding: '2px 10px',
+              borderRadius: 99,
             }}
           >
-            <Eye size={14} /> 偵測到廣告：點此顯示影片以略過
-          </button>
+            若畫面已有廣告可直接點右下角略過
+          </span>
         </div>
       )}
 

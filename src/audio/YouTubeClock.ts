@@ -104,6 +104,7 @@ export interface YouTubeControllerCallbacks {
 export class YouTubePlayerController {
   private player: YTPlayerInstance | null = null;
   private expectedVideoId = '';
+  private expectedDurationSec = 0;
   private status: YouTubePlayerStatus = 'loading';
   private callbacks: YouTubeControllerCallbacks = {};
 
@@ -112,6 +113,9 @@ export class YouTubePlayerController {
   private anchorPerfMs = 0;
   private lastRawYtSec = -1;
   private playbackRate = 1.0;
+  private targetVolume01 = 0.85;
+  private mutedForAutoplay = false;
+  private retryTimer: number | null = null;
   private running = false;
   private destroyed = false;
 
@@ -121,12 +125,20 @@ export class YouTubePlayerController {
     volume01: number,
     startSec = 0,
     callbacks: YouTubeControllerCallbacks = {},
-    autoplay = true
+    autoplay = true,
+    expectedDurationSec = 0
   ): Promise<void> {
     this.callbacks = callbacks;
     this.expectedVideoId = videoId;
+    this.expectedDurationSec = expectedDurationSec;
+    this.targetVolume01 = volume01;
+    this.mutedForAutoplay = false;
     this.playbackRate = 1.0;
     this.destroyed = false;
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     this.setStatus('loading');
 
     const YT = await loadYouTubeIframeApi();
@@ -157,16 +169,43 @@ export class YouTubePlayerController {
       events: {
         onReady: (ev) => {
           if (this.destroyed) return;
-          ev.target.setVolume(Math.round(Math.max(0, Math.min(1, volume01)) * 100));
+          ev.target.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
           ev.target.unMute();
           const dur = ev.target.getDuration();
-          if (dur > 0) this.callbacks.onDuration?.(Math.round(dur * 1000));
+          if (dur > 0 && !this.isShortAdDuration(dur)) {
+            this.callbacks.onDuration?.(Math.round(dur * 1000));
+          }
           this.setStatus('ready');
           if (startSec > 0) {
             ev.target.seekTo(startSec, true);
           }
           if (autoplay) {
             ev.target.playVideo();
+            // 若首次有聲自動播放未即時啟動，750ms 後自動補送重試（並於必要時嘗試靜音先行啟動再解除靜音）
+            this.retryTimer = window.setTimeout(() => {
+              if (this.destroyed || !this.player) return;
+              const rawSt = this.getRawPlayerState();
+              if (rawSt !== 1 && rawSt !== 3) {
+                try {
+                  this.player.playVideo();
+                } catch {
+                  // ignore
+                }
+                this.retryTimer = window.setTimeout(() => {
+                  if (this.destroyed || !this.player) return;
+                  const st2 = this.getRawPlayerState();
+                  if (st2 !== 1 && st2 !== 3) {
+                    try {
+                      this.mutedForAutoplay = true;
+                      this.player.mute();
+                      this.player.playVideo();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                }, 650);
+              }
+            }, 750);
           }
         },
         onStateChange: (ev) => {
@@ -174,9 +213,20 @@ export class YouTubePlayerController {
           const st = ev.data;
           if (st === 1) {
             // PLAYING
+            if (this.mutedForAutoplay) {
+              this.mutedForAutoplay = false;
+              try {
+                ev.target.unMute();
+                ev.target.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
+              } catch {
+                // ignore
+              }
+            }
             const rawSec = ev.target.getCurrentTime();
             const dur = ev.target.getDuration();
-            if (dur > 0) this.callbacks.onDuration?.(Math.round(dur * 1000));
+            if (dur > 0 && !this.isAdPlaying() && !this.isShortAdDuration(dur)) {
+              this.callbacks.onDuration?.(Math.round(dur * 1000));
+            }
             this.lastRawYtSec = rawSec;
             this.anchorSongMs = rawSec * 1000;
             this.anchorPerfMs = performance.now();
@@ -210,12 +260,37 @@ export class YouTubePlayerController {
     return this.status;
   }
 
-  public isAdPlaying(): boolean {
-    if (!this.player?.getVideoData) return false;
+  public getRawPlayerState(): number {
+    if (!this.player) return -1;
     try {
-      const data = this.player.getVideoData();
+      return this.player.getPlayerState();
+    } catch {
+      return -1;
+    }
+  }
+
+  private isShortAdDuration(durSec: number): boolean {
+    return (
+      this.expectedDurationSec >= 60 &&
+      durSec > 0 &&
+      durSec <= 46 &&
+      durSec < this.expectedDurationSec * 0.45
+    );
+  }
+
+  public isAdPlaying(): boolean {
+    if (!this.player) return false;
+    try {
+      const data = this.player.getVideoData?.();
       if (data?.video_id && this.expectedVideoId && data.video_id !== this.expectedVideoId) {
         return true;
+      }
+      const rawSt = this.player.getPlayerState();
+      if (rawSt === 1 || rawSt === 3) {
+        const dur = this.player.getDuration();
+        if (this.isShortAdDuration(dur)) {
+          return true;
+        }
       }
     } catch {
       // ignore
@@ -262,6 +337,21 @@ export class YouTubePlayerController {
     this.player?.playVideo();
   }
 
+  public unlockAndPlay(volume01?: number): void {
+    if (typeof volume01 === 'number') {
+      this.targetVolume01 = volume01;
+    }
+    this.mutedForAutoplay = false;
+    if (!this.player) return;
+    try {
+      this.player.unMute();
+      this.player.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
+      this.player.playVideo();
+    } catch {
+      // ignore
+    }
+  }
+
   public pause(): void {
     this.freezeClock();
     this.player?.pauseVideo();
@@ -290,12 +380,17 @@ export class YouTubePlayerController {
   }
 
   public setVolume(volume01: number): void {
+    this.targetVolume01 = volume01;
     this.player?.setVolume(Math.round(Math.max(0, Math.min(1, volume01)) * 100));
   }
 
   public destroy(): void {
     this.destroyed = true;
     this.running = false;
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     try {
       this.player?.destroy();
     } catch {
