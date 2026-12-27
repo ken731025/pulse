@@ -764,11 +764,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           const mediaUrl = chart.audioUrl ?? chart.videoUrl!;
           try {
             const resp = await fetch(mediaUrl);
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status} while fetching ${mediaUrl}`);
+            }
             const arr = await resp.arrayBuffer();
             const decoded = await sharedAudioEngine.ensureContext().decodeAudioData(arr);
             if (cancelled) return;
             sharedAudioEngine.loadAudioBuffer(decoded, videoRef.current);
-          } catch {
+          } catch (mediaErr) {
+            console.error('[PULSE] 音訊載入失敗，改用影片音軌備援:', mediaUrl, mediaErr);
             if (videoRef.current) {
               sharedAudioEngine.loadVideoAsAudio(videoRef.current);
             }

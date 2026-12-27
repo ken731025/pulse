@@ -80,9 +80,9 @@ function buildNotes(raw: readonly (readonly [number, number])[], prefix: string)
   }));
 }
 
-function resolvePublicAsset(relPath: string): string {
-  const meta = import.meta as ImportMeta & { env?: { BASE_URL?: string } };
-  const base = meta.env?.BASE_URL ?? '/';
+export function resolvePublicAsset(relPath: string): string {
+  // 直接存取 import.meta.env.BASE_URL，讓 Vite 在打包期靜態替換（避免執行期變成 undefined 而誤退回根路徑 "/"）
+  const base = import.meta.env.BASE_URL;
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   return `${normalizedBase}${relPath.replace(/^\/+/, '')}`;
 }
