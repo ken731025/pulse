@@ -20,6 +20,14 @@ export type FailReason = 'MISS_LIMIT' | 'GAUGE_ZERO';
 export type TrackStyle = 'auto' | 'bm98-classic' | 'touch-wide';
 export type ResolvedTrackStyle = 'bm98-classic' | 'touch-wide';
 export type ScratchSide = 'right' | 'left';
+export type OneHandMode = 'off' | 'left' | 'right';
+
+export interface SafeAreaInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
 
 export interface KeyBindings {
   '5k+s': {
@@ -58,6 +66,10 @@ export interface PlayerSettings {
   wheelScratchEnabled: boolean;
   mvBridgeEnabled: boolean;
   chronoWarpEnabled: boolean;
+  normalizeHiSpeed: boolean;
+  judgeLineOffsetPx: number; // 0 ~ 90 px
+  oneHandMode: OneHandMode;
+  hapticsEnabled: boolean;
 }
 
 export const DEFAULT_KEY_BINDINGS_FLAT: KeyBindings = {
@@ -107,6 +119,10 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   wheelScratchEnabled: true,
   mvBridgeEnabled: true,
   chronoWarpEnabled: true,
+  normalizeHiSpeed: true,
+  judgeLineOffsetPx: 0,
+  oneHandMode: 'off',
+  hapticsEnabled: true,
 };
 
 export interface JudgeCounts {

@@ -1,5 +1,91 @@
-import { describe, expect, it } from 'vitest';
-import { CanvasRenderer, resolveTrackStyle } from '../CanvasRenderer';
+import { describe, expect, it, vi } from 'vitest';
+import type { PulseChart } from '../../types/chart';
+import { DEFAULT_SETTINGS } from '../../types/game';
+import { CanvasRenderer, computePxPerMs, resolveTrackStyle } from '../CanvasRenderer';
+import { GameEngine } from '../GameEngine';
+
+function createMockCtx() {
+  const fillTexts: { text: string; x: number; y: number }[] = [];
+  const fillRects: { x: number; y: number; w: number; h: number }[] = [];
+  let shadowBlurWrites = 0;
+
+  const ctx = {
+    clearRect: vi.fn(),
+    fillRect: vi.fn((x: number, y: number, w: number, h: number) => {
+      fillRects.push({ x, y, w, h });
+    }),
+    strokeRect: vi.fn(),
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    arc: vi.fn(),
+    ellipse: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    fill: vi.fn(),
+    stroke: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    scale: vi.fn(),
+    setLineDash: vi.fn(),
+    fillText: vi.fn((text: string, x: number, y: number) => {
+      fillTexts.push({ text, x, y });
+    }),
+    strokeText: vi.fn(),
+    measureText: vi.fn((text: string) => ({ width: text.length * 8 })),
+    createLinearGradient: vi.fn(() => ({
+      addColorStop: vi.fn(),
+    })),
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    lineJoin: 'miter',
+    font: '12px sans-serif',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+  };
+
+  Object.defineProperty(ctx, 'shadowBlur', {
+    get: () => 0,
+    set: () => {
+      shadowBlurWrites++;
+    },
+  });
+
+  return {
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+    fillTexts,
+    fillRects,
+    getShadowBlurWrites: () => shadowBlurWrites,
+  };
+}
+
+function createSampleChart(keyMode: '4k' | '5k+s'): PulseChart {
+  return {
+    id: `test-${keyMode}`,
+    title: 'Test Song',
+    artist: 'Test Artist',
+    bpm: 128,
+    durationMs: 60_000,
+    offsetMs: 0,
+    difficulty: 'NORMAL',
+    level: 5,
+    keyMode,
+    sourceType: 'builtin',
+    bpmEvents: [],
+    bgmEvents: [],
+    bgaEvents: [],
+    notes: [
+      { id: 'n1', lane: 0, timeMs: 1000 },
+      { id: 'n2', lane: 1, timeMs: 1500 },
+    ],
+  };
+}
 
 describe('CanvasRenderer Layout, BM98 Classic & Wide Touch Keys', () => {
   const renderer = new CanvasRenderer();
@@ -135,5 +221,268 @@ describe('CanvasRenderer Layout, BM98 Classic & Wide Touch Keys', () => {
     const noVid = renderer.computeLayout(390, 844, 'split-center', '4k', true, 1.0, 'auto');
     expect(noVid.videoRect.h).toBe(0);
     expect(noVid.trackTop).toBeLessThan(withVid.trackTop);
+  });
+
+  it('(a) 安全區邊距避讓：直向、橫向與 tabletop-180 均避開動態島與 Home Bar', () => {
+    const safeArea = { top: 59, right: 44, bottom: 34, left: 59 };
+
+    // 1. 直向手機
+    const portraitBase = renderer.computeLayout(390, 844, 'split-center', '4k', false, 1.0, 'auto');
+    const portraitSafe = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'auto',
+      'right',
+      { safeArea }
+    );
+    expect(portraitSafe.videoRect.y).toBe(portraitBase.videoRect.y + safeArea.top);
+    expect(portraitSafe.judgeY).toBe(portraitBase.judgeY - safeArea.bottom);
+    expect(portraitSafe.groups[0].x).toBeGreaterThanOrEqual(safeArea.left + 6);
+    expect(portraitSafe.groups[0].x + portraitSafe.groups[0].w).toBeLessThanOrEqual(
+      390 - safeArea.right - 6
+    );
+
+    // 2. 橫向 split-center（例如 iPhone 橫拿動態島在左側）
+    const landBase = renderer.computeLayout(
+      844,
+      390,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide'
+    );
+    const landSafe = renderer.computeLayout(
+      844,
+      390,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { safeArea }
+    );
+    expect(landSafe.trackTop).toBe(landBase.trackTop + safeArea.top);
+    expect(landSafe.judgeY).toBe(landBase.judgeY - safeArea.bottom);
+    expect(landSafe.groups[0].x).toBeGreaterThanOrEqual(safeArea.left + 10);
+    const rightGroup = landSafe.groups[1];
+    expect(rightGroup.x + rightGroup.w).toBeLessThanOrEqual(844 - safeArea.right - 10);
+
+    // 3. tabletop-180 上下安全區避讓
+    const chart = createSampleChart('4k');
+    const p1 = new GameEngine(chart, DEFAULT_SETTINGS.gaugeMode);
+    const p2 = new GameEngine(chart, DEFAULT_SETTINGS.gaugeMode);
+    const mockBase = createMockCtx();
+    const mockSafe = createMockCtx();
+    const ttBase = renderer.render(
+      mockBase.ctx,
+      768,
+      1024,
+      p1,
+      { ...DEFAULT_SETTINGS, partyMode: 'tabletop-180' },
+      0,
+      0,
+      0.016,
+      { versusEngine: p2, partyMode: 'tabletop-180' }
+    );
+    const ttSafe = renderer.render(
+      mockSafe.ctx,
+      768,
+      1024,
+      p1,
+      { ...DEFAULT_SETTINGS, partyMode: 'tabletop-180' },
+      0,
+      0,
+      0.016,
+      { versusEngine: p2, partyMode: 'tabletop-180', safeArea: { top: 50, right: 20, bottom: 34, left: 20 } }
+    );
+    expect(ttSafe.judgeY + ttSafe.keyDeckHeight).toBeLessThanOrEqual(1024 - 50 - 10);
+    expect(ttSafe.judgeY).toBeLessThan(ttBase.judgeY);
+    expect(ttSafe.groups[0].x).toBeGreaterThanOrEqual(20 + 8);
+  });
+
+  it('(b) 摺疊機展開方形螢幕 (720x820, touch-wide) 進入上 16:9 寬影下置中黃金軌模式', () => {
+    const fold = renderer.computeLayout(
+      720,
+      820,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right'
+    );
+    expect(fold.isPortraitMobile).toBe(true);
+    expect(fold.groups).toHaveLength(1);
+    // 上方影片寬敞呈現接近 16:9，且軌道嚴格位於影片下方
+    expect(fold.videoRect.w).toBeGreaterThanOrEqual(420);
+    expect(fold.videoRect.h).toBeGreaterThanOrEqual(220);
+    const ratio = fold.videoRect.w / fold.videoRect.h;
+    expect(ratio).toBeGreaterThanOrEqual(1.65);
+    expect(ratio).toBeLessThanOrEqual(1.9);
+    expect(fold.trackTop).toBeGreaterThanOrEqual(fold.videoRect.y + fold.videoRect.h);
+    // 下方為黃金寬度置中觸控軌（不撐爆 100% 寬度，且對稱置中）
+    expect(fold.groups[0].w).toBeGreaterThanOrEqual(420);
+    expect(fold.groups[0].w).toBeLessThan(700);
+    const trackCenter = fold.groups[0].x + fold.groups[0].w / 2;
+    expect(Math.abs(trackCenter - 360)).toBeLessThanOrEqual(2);
+  });
+
+  it('(c) oneHandMode 左／右靠齊與收窄至約 74%（並尊重安全區）', () => {
+    const safeArea = { top: 47, right: 16, bottom: 34, left: 20 };
+    const off = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { safeArea, oneHandMode: 'off' }
+    );
+    const left = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { safeArea, oneHandMode: 'left' }
+    );
+    const right = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { safeArea, oneHandMode: 'right' }
+    );
+
+    const widthRatioLeft = left.groups[0].w / off.groups[0].w;
+    const widthRatioRight = right.groups[0].w / off.groups[0].w;
+    expect(widthRatioLeft).toBeGreaterThanOrEqual(0.7);
+    expect(widthRatioLeft).toBeLessThanOrEqual(0.78);
+    expect(widthRatioRight).toBeGreaterThanOrEqual(0.7);
+    expect(widthRatioRight).toBeLessThanOrEqual(0.78);
+
+    // 貼左：safeLeft + 6；貼右：width - safeRight - 6 - totalW
+    expect(left.groups[0].x).toBe(safeArea.left + 6);
+    expect(right.groups[0].x).toBe(390 - safeArea.right - 6 - right.groups[0].w);
+    expect(right.groups[0].x + right.groups[0].w).toBe(390 - safeArea.right - 6);
+  });
+
+  it('(d) judgeLineOffsetPx 正確抬升 judgeY 並夾限於 0..90px', () => {
+    const base = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { judgeLineOffsetPx: 0 }
+    );
+    const lifted45 = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { judgeLineOffsetPx: 45 }
+    );
+    const liftedOver = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { judgeLineOffsetPx: 140 }
+    );
+    const liftedNeg = renderer.computeLayout(
+      390,
+      844,
+      'split-center',
+      '4k',
+      false,
+      1.0,
+      'touch-wide',
+      'right',
+      { judgeLineOffsetPx: -30 }
+    );
+
+    expect(base.judgeY - lifted45.judgeY).toBe(45);
+    expect(base.judgeY - liftedOver.judgeY).toBe(90);
+    expect(liftedNeg.judgeY).toBe(base.judgeY);
+  });
+
+  it('跨螢幕恆定視讀時間 (computePxPerMs) 讓不同高度軌道維持相同視讀毫秒，關閉時回退舊公式', () => {
+    const hiSpeed = 2.4;
+    const portraitTrackH = 420;
+    const landscapeTrackH = 210;
+    const pxPortrait = computePxPerMs(portraitTrackH, hiSpeed, true);
+    const pxLandscape = computePxPerMs(landscapeTrackH, hiSpeed, true);
+
+    // 兩個高度的視讀時間 (trackHeight / pxPerMs) 應完全一致 (1800 / 2.4 = 750ms)
+    expect(portraitTrackH / pxPortrait).toBeCloseTo(750, 3);
+    expect(landscapeTrackH / pxLandscape).toBeCloseTo(750, 3);
+
+    // 關閉 normalizeHiSpeed 回退舊公式 0.28 * hiSpeed
+    expect(computePxPerMs(landscapeTrackH, hiSpeed, false)).toBeCloseTo(0.28 * hiSpeed, 6);
+  });
+
+  it('touch-wide 防拇指遮擋鍵盤：隱藏桌機鍵盤字母、顯示搓盤箭頭提示、零 shadowBlur 且於判定線上方繪製回饋', () => {
+    const chart = createSampleChart('5k+s');
+    const engine = new GameEngine(chart, DEFAULT_SETTINGS.gaugeMode);
+    engine.lanePressed[1] = true;
+    engine.laneFlashTime[1] = 1000;
+
+    const mock = createMockCtx();
+    const layout = renderer.render(
+      mock.ctx,
+      390,
+      844,
+      engine,
+      { ...DEFAULT_SETTINGS, trackStyle: 'touch-wide' },
+      1000,
+      1020,
+      0.016
+    );
+
+    // 0 個 shadowBlur
+    expect(mock.getShadowBlurWrites()).toBe(0);
+
+    // 不顯示桌機鍵盤字母 (S/D/F/J/K/SPACE)
+    const renderedTexts = mock.fillTexts.map((t) => t.text);
+    for (const forbidden of ['SPACE', 'S', 'D', 'F', 'J', 'K']) {
+      expect(renderedTexts).not.toContain(forbidden);
+    }
+
+    // 轉盤顯示明顯滑動搓盤視覺指示
+    expect(renderedTexts.some((t) => t.includes('搓盤'))).toBe(true);
+
+    // 按下與命中時在判定線上方 45~165px 範圍內繪製亮環／加亮光柱
+    const aboveJudgeRects = mock.fillRects.filter(
+      (r) => r.y >= layout.judgeY - 170 && r.y <= layout.judgeY - 45
+    );
+    expect(aboveJudgeRects.length).toBeGreaterThan(0);
+    expect(mock.ctx.ellipse).toHaveBeenCalled();
   });
 });

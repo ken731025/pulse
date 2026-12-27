@@ -20,6 +20,7 @@ interface YTPlayerInstance {
   setVolume(volume: number): void;
   mute(): void;
   unMute(): void;
+  isMuted?: () => boolean;
   destroy(): void;
 }
 
@@ -382,6 +383,14 @@ export class YouTubePlayerController {
   public setVolume(volume01: number): void {
     this.targetVolume01 = volume01;
     this.player?.setVolume(Math.round(Math.max(0, Math.min(1, volume01)) * 100));
+  }
+
+  public isMuted(): boolean {
+    try {
+      return Boolean(this.player?.isMuted?.() ?? false);
+    } catch {
+      return false;
+    }
   }
 
   public destroy(): void {

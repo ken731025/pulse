@@ -92,6 +92,18 @@ export function loadSettings(): PlayerSettings {
         ? parsed.scratchSide
         : DEFAULT_SETTINGS.scratchSide;
 
+    const normalizedOneHandMode: PlayerSettings['oneHandMode'] =
+      parsed.oneHandMode === 'off' ||
+      parsed.oneHandMode === 'left' ||
+      parsed.oneHandMode === 'right'
+        ? parsed.oneHandMode
+        : DEFAULT_SETTINGS.oneHandMode;
+
+    const normalizedJudgeLineOffsetPx =
+      typeof parsed.judgeLineOffsetPx === 'number' && Number.isFinite(parsed.judgeLineOffsetPx)
+        ? Math.max(0, Math.min(90, parsed.judgeLineOffsetPx))
+        : DEFAULT_SETTINGS.judgeLineOffsetPx;
+
     const merged: PlayerSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -128,6 +140,16 @@ export function loadSettings(): PlayerSettings {
         typeof parsed.chronoWarpEnabled === 'boolean'
           ? parsed.chronoWarpEnabled
           : DEFAULT_SETTINGS.chronoWarpEnabled,
+      normalizeHiSpeed:
+        typeof parsed.normalizeHiSpeed === 'boolean'
+          ? parsed.normalizeHiSpeed
+          : DEFAULT_SETTINGS.normalizeHiSpeed,
+      judgeLineOffsetPx: normalizedJudgeLineOffsetPx,
+      oneHandMode: normalizedOneHandMode,
+      hapticsEnabled:
+        typeof parsed.hapticsEnabled === 'boolean'
+          ? parsed.hapticsEnabled
+          : DEFAULT_SETTINGS.hapticsEnabled,
       keyBindings: {
         '5k+s': {
           ...DEFAULT_SETTINGS.keyBindings['5k+s'],

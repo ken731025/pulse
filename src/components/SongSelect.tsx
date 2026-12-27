@@ -4,14 +4,18 @@ import {
   Columns2,
   Disc3,
   Edit3,
+  Eye,
+  EyeOff,
   Film,
   Flame,
   FolderOpen,
   Ghost,
   Headphones,
+  Minus,
   Music2,
   PanelLeft,
   Play,
+  Plus,
   Settings,
   ShieldAlert,
   Sparkles,
@@ -647,37 +651,98 @@ export const SongSelect: React.FC<SongSelectProps> = ({
             )}
           </div>
 
-          {/* 手機 / 摺疊機合蓋窄螢幕專用：選好歌直接在歌單底部一鍵開打，免捲到底！ */}
+          {/* 手機 / 摺疊機合蓋窄螢幕專用：選好歌直接在歌單底部調流速、藏影並一鍵開打，免捲到底！ */}
           {activeChart && (
             <div className="mobile-quick-play-bar">
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div
-                  className="font-display"
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: 700,
-                    color: '#f8fafc',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
+              <div className="mobile-quick-play-top">
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    className="font-display"
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: '#f8fafc',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {isMaskedMystery(activeChart) ? '??? 神秘盲盒' : activeChart.title}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                    {activeChart.difficulty} ★{activeChart.level} • {activeChart.keyMode.toUpperCase()}
+                  </div>
+                </div>
+                <button
+                  className="neon-btn neon-btn-primary"
+                  style={{ padding: '8px 16px', fontSize: 13, flexShrink: 0 }}
+                  onClick={() => {
+                    sharedAudioEngine.unlockForMobile();
+                    onSelectPlay(activeChart);
                   }}
                 >
-                  {isMaskedMystery(activeChart) ? '??? 神秘盲盒' : activeChart.title}
-                </div>
-                <div style={{ fontSize: 11, color: '#94a3b8' }}>
-                  {activeChart.difficulty} ★{activeChart.level} • {activeChart.keyMode.toUpperCase()}
-                </div>
+                  <Play size={14} fill="#fff" /> 立即開打
+                </button>
               </div>
-              <button
-                className="neon-btn neon-btn-primary"
-                style={{ padding: '8px 16px', fontSize: 13, flexShrink: 0 }}
-                onClick={() => {
-                  sharedAudioEngine.unlockForMobile();
-                  onSelectPlay(activeChart);
-                }}
-              >
-                <Play size={14} fill="#fff" /> 立即開打
-              </button>
+
+              <div className="mobile-quick-play-controls">
+                <div className="mobile-speed-pill" aria-label="快速調整流速">
+                  <span style={{ fontSize: 11, color: '#94a3b8', paddingLeft: 6, fontWeight: 700 }}>
+                    流速
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="降低流速"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        hiSpeed: Math.max(1, Math.round((settings.hiSpeed - 0.1) * 10) / 10),
+                      })
+                    }
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <span
+                    className="font-display"
+                    style={{
+                      minWidth: 42,
+                      textAlign: 'center',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: '#22d3ee',
+                    }}
+                  >
+                    {settings.hiSpeed.toFixed(1)}x
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="提高流速"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        hiSpeed: Math.min(6, Math.round((settings.hiSpeed + 0.1) * 10) / 10),
+                      })
+                    }
+                  >
+                    <Plus size={13} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className={`mobile-hide-video-pill${settings.hideVideo ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      hideVideo: !settings.hideVideo,
+                    })
+                  }
+                  title="隱藏背景影片專注讀譜（不斷音）"
+                >
+                  {settings.hideVideo ? <EyeOff size={14} /> : <Eye size={14} />}
+                  <span>{settings.hideVideo ? '藏影 ON' : '藏影'}</span>
+                </button>
+              </div>
             </div>
           )}
         </section>
@@ -1404,23 +1469,32 @@ export const SongSelect: React.FC<SongSelectProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: 20,
+            padding: 10,
           }}
         >
           <div
             className="glass-panel"
-            style={{ width: 460, borderRadius: 18, padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}
+            style={{
+              width: 'min(470px, 94vw)',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              borderRadius: 18,
+              padding: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
+            }}
           >
             <div className="font-display" style={{ fontSize: 20, color: '#22d3ee' }}>
               IMPORT LOCAL MEDIA // 匯入影片與音樂
             </div>
-            <div style={{ fontSize: 13, color: '#cbd5e1' }}>
+            <div style={{ fontSize: 13, color: '#cbd5e1', overflowWrap: 'anywhere' }}>
               已載入：<strong>{pendingMedia.title}</strong>
               {pendingMedia.videoFile ? '（含影片畫面）' : '（純音訊，將自動配對動態背景）'}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <label style={{ fontSize: 12 }}>
+              <label style={{ fontSize: 12, minWidth: 0 }}>
                 <div style={{ color: '#94a3b8', marginBottom: 4 }}>按鍵模式</div>
                 <select
                   value={autoKeyMode}
@@ -1439,7 +1513,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                 </select>
               </label>
 
-              <label style={{ fontSize: 12 }}>
+              <label style={{ fontSize: 12, minWidth: 0 }}>
                 <div style={{ color: '#94a3b8', marginBottom: 4 }}>自動造譜難度</div>
                 <select
                   value={autoDiff}
@@ -1498,13 +1572,22 @@ export const SongSelect: React.FC<SongSelectProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: 20,
+            padding: 10,
           }}
           onClick={() => setYtModalOpen(false)}
         >
           <div
             className="glass-panel"
-            style={{ width: 470, borderRadius: 18, padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}
+            style={{
+              width: 'min(470px, 94vw)',
+              maxHeight: '90dvh',
+              overflowY: 'auto',
+              borderRadius: 18,
+              padding: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1530,7 +1613,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               />
             </label>
             <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr', gap: 10 }}>
-              <label style={{ fontSize: 12 }}>
+              <label style={{ fontSize: 12, minWidth: 0 }}>
                 <div style={{ color: '#94a3b8', marginBottom: 4 }}>歌名（留空將自動抓取）</div>
                 <input
                   placeholder="可選填歌名"
@@ -1546,7 +1629,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                   }}
                 />
               </label>
-              <label style={{ fontSize: 12 }}>
+              <label style={{ fontSize: 12, minWidth: 0 }}>
                 <div style={{ color: '#94a3b8', marginBottom: 4 }}>BPM 節奏</div>
                 <input
                   type="number"
@@ -1566,7 +1649,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               </label>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <label style={{ fontSize: 12 }}>
+              <label style={{ fontSize: 12, minWidth: 0 }}>
                 <div style={{ color: '#94a3b8', marginBottom: 4 }}>按鍵模式</div>
                 <select
                   value={ytModeInput}
@@ -1584,7 +1667,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                   <option value="4k">現代休閒 (4K)</option>
                 </select>
               </label>
-              <label style={{ fontSize: 12 }}>
+              <label style={{ fontSize: 12, minWidth: 0 }}>
                 <div style={{ color: '#94a3b8', marginBottom: 4 }}>譜面難度</div>
                 <select
                   value={ytDiffInput}
@@ -1607,7 +1690,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               </label>
             </div>
 
-            <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+            <div style={{ display: 'flex', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
               <button
                 className="neon-btn neon-btn-ghost"
                 style={{ flex: 1 }}

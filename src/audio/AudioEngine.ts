@@ -53,6 +53,29 @@ export class AudioEngine {
   private clickBuffer: AudioBuffer | null = null;
   private scratchBuffer: AudioBuffer | null = null;
 
+  // 防止重複綁定 statechange 監聽器
+  private stateChangeBoundCtx: AudioContext | null = null;
+  private readonly handleAudioContextStateChange = (): void => {
+    if (!this.ctx) return;
+    this.resumeIfInterrupted(this.ctx);
+  };
+
+  private bindStateChangeListener(ctx: AudioContext): void {
+    if (this.stateChangeBoundCtx === ctx) return;
+    if (this.stateChangeBoundCtx) {
+      this.stateChangeBoundCtx.removeEventListener('statechange', this.handleAudioContextStateChange);
+    }
+    ctx.addEventListener('statechange', this.handleAudioContextStateChange);
+    this.stateChangeBoundCtx = ctx;
+  }
+
+  private resumeIfInterrupted(ctx: AudioContext): void {
+    const state = ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
   public ensureContext(): AudioContext {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -81,9 +104,8 @@ export class AudioEngine {
       this.buildBuiltinHitsounds();
       sharedHarmonicSynth.warmup(this.ctx);
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
-    }
+    this.bindStateChangeListener(this.ctx);
+    this.resumeIfInterrupted(this.ctx);
     return this.ctx;
   }
 
@@ -92,6 +114,8 @@ export class AudioEngine {
    */
   public unlockForMobile(): void {
     const ctx = this.ensureContext();
+    this.bindStateChangeListener(ctx);
+    this.resumeIfInterrupted(ctx);
     try {
       const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
       const src = ctx.createBufferSource();
@@ -100,6 +124,24 @@ export class AudioEngine {
       src.start(0);
     } catch {
       // ignore
+    }
+  }
+
+  /**
+   * 安全讀取音訊輸出延遲（毫秒），不支援或尚未初始化時回傳 0
+   */
+  public getOutputLatencyMs(): number {
+    const ctx = this.ctx;
+    if (!ctx) return 0;
+    try {
+      const extCtx = ctx as AudioContext & { outputLatency?: number; baseLatency?: number };
+      const latencySec = extCtx.outputLatency;
+      if (typeof latencySec === 'number' && Number.isFinite(latencySec) && latencySec > 0) {
+        return latencySec * 1000;
+      }
+      return 0;
+    } catch {
+      return 0;
     }
   }
 
@@ -607,6 +649,10 @@ export class AudioEngine {
 
   public dispose(): void {
     this.stop();
+    if (this.stateChangeBoundCtx) {
+      this.stateChangeBoundCtx.removeEventListener('statechange', this.handleAudioContextStateChange);
+      this.stateChangeBoundCtx = null;
+    }
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

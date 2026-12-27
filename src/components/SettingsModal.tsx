@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Headphones, Keyboard, RotateCcw, Sliders, Smartphone, Sparkles, User, Volume2, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Headphones,
+  Keyboard,
+  RotateCcw,
+  Sliders,
+  Smartphone,
+  Sparkles,
+  User,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { OFFSET_MAX_MS, OFFSET_MIN_MS } from '../engine/OffsetDiagnostics';
 import { TurntableController, type GyroPermissionStatus } from '../input/TurntableController';
 import {
@@ -10,6 +23,7 @@ import {
   type GaugeMode,
   type HarmonicInstrument,
   type JudgeTimingPreset,
+  type OneHandMode,
   type PartyMode,
   type PlayerSettings,
   type ScratchSide,
@@ -36,6 +50,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   >(null);
 
   const [gyroStatus, setGyroStatus] = useState<GyroPermissionStatus | null>(null);
+  const [keyBindingsExpanded, setKeyBindingsExpanded] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 860 : true
+  );
 
   useEffect(() => {
     if (!capturingTarget) return;
@@ -78,7 +95,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: 20,
+        padding: 12,
       }}
       onClick={onClose}
     >
@@ -86,7 +103,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         className="glass-panel"
         style={{
           width: 'min(820px, 100%)',
-          maxHeight: '88vh',
+          maxHeight: '90dvh',
           borderRadius: 18,
           display: 'flex',
           flexDirection: 'column',
@@ -203,6 +220,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
                 支援 -300 ~ +500ms（AirPods / 藍牙耳機常見 +150 ~ +300ms）
               </div>
+              {settings.offsetMs >= 120 && settings.enableHitsound && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '9px 11px',
+                    borderRadius: 10,
+                    background: 'rgba(250, 204, 21, 0.1)',
+                    border: '1px solid rgba(250, 204, 21, 0.45)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ fontSize: 11.5, color: '#fde68a', lineHeight: 1.4 }}>
+                    偵測到較高音訊延遲（+{settings.offsetMs}ms）：建議關閉即時打擊音，避免藍牙回音割裂手感。
+                  </div>
+                  <button
+                    type="button"
+                    className="neon-btn"
+                    style={{
+                      padding: '6px 10px',
+                      fontSize: 12,
+                      borderColor: 'rgba(250, 204, 21, 0.65)',
+                      background: 'linear-gradient(135deg, rgba(250,204,21,0.24), rgba(245,158,11,0.14))',
+                      color: '#fef08a',
+                      justifyContent: 'flex-start',
+                    }}
+                    onClick={() => update('enableHitsound', false)}
+                  >
+                    <VolumeX size={14} /> 🎧 藍牙零回音保護：一鍵靜音即時打擊音
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
@@ -424,6 +474,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
             </div>
 
+            {/* 📱 手機與觸控體驗設定區 */}
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.76)',
+                border: '1px solid rgba(34, 211, 238, 0.34)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#22d3ee', fontWeight: 700, fontSize: 13 }}>
+                <Smartphone size={15} /> 📱 手機與觸控體驗
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: 12.5 }}>
+                <input
+                  type="checkbox"
+                  style={{ marginTop: 2 }}
+                  checked={settings.normalizeHiSpeed ?? true}
+                  onChange={(e) => update('normalizeHiSpeed', e.target.checked)}
+                />
+                <span>
+                  <strong style={{ color: '#e2e8f0' }}>跨螢幕恆定流速 (Normalize Hi-Speed)</strong>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                    直向、橫向或摺疊機切換時維持一致視讀反應時間，不暴衝也不過慢。
+                  </div>
+                </span>
+              </label>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                  <span>判定線高度抬升 (Judge Line Lift)</span>
+                  <strong className="font-display" style={{ color: '#22d3ee' }}>
+                    {settings.judgeLineOffsetPx ?? 0} px
+                  </strong>
+                </div>
+                <input
+                  type="range"
+                  className="slider-neon"
+                  min={0}
+                  max={90}
+                  step={2}
+                  value={settings.judgeLineOffsetPx ?? 0}
+                  onChange={(e) => update('judgeLineOffsetPx', parseInt(e.target.value, 10))}
+                />
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  將判定線向上抬升 0 ~ 90px，底部留出更舒適的拇指與手掌緩衝區。
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12.5, marginBottom: 6 }}>直向單手通勤模式</div>
+                <div className="pill-toggle" style={{ width: '100%' }}>
+                  {(
+                    [
+                      ['off', '關閉'],
+                      ['left', '靠左'],
+                      ['right', '靠右'],
+                    ] as [OneHandMode, string][]
+                  ).map(([modeVal, label]) => (
+                    <button
+                      key={modeVal}
+                      type="button"
+                      style={{ flex: 1, justifyContent: 'center', fontSize: 12 }}
+                      className={(settings.oneHandMode ?? 'off') === modeVal ? 'active' : ''}
+                      onClick={() => update('oneHandMode', modeVal)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                  直向遊玩時收窄軌道並貼齊左／右單側，單手大拇指即可輕鬆通關。
+                </div>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: 12.5 }}>
+                <input
+                  type="checkbox"
+                  style={{ marginTop: 2 }}
+                  checked={settings.hapticsEnabled ?? true}
+                  onChange={(e) => update('hapticsEnabled', e.target.checked)}
+                />
+                <span>
+                  <strong style={{ color: '#e2e8f0' }}>觸覺微震回饋 (Haptics)</strong>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                    觸控命中、搓盤與失誤時提供細膩震動（不支援震動的裝置自動靜默）。
+                  </div>
+                </span>
+              </label>
+            </div>
+
             {/* 驚喜玩法與互動開關 */}
             <div
               style={{
@@ -576,124 +720,198 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* 右欄：按鍵自訂 */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#f43f5e', fontWeight: 700 }}>
-                <Keyboard size={16} /> 按鍵綁定設定
+                <Keyboard size={16} /> 鍵盤按鍵綁定
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  className="neon-btn neon-btn-ghost"
-                  style={{ padding: '4px 9px', fontSize: 11 }}
-                  onClick={() => update('keyBindings', DEFAULT_KEY_BINDINGS_FLAT)}
-                >
-                  平排預設
-                </button>
-                <button
-                  className="neon-btn neon-btn-ghost"
-                  style={{ padding: '4px 9px', fontSize: 11 }}
-                  onClick={() => update('keyBindings', CLASSIC_BM98_KEY_BINDINGS)}
-                >
-                  BM98 經典 (ZSXDC)
-                </button>
-              </div>
-            </div>
-
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 12,
-                background: 'rgba(15, 23, 42, 0.7)',
-                border: '1px solid rgba(148,163,184,0.16)',
-              }}
-            >
-              <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 8 }}>
-                5K + 轉盤模式（點選按鈕後按下新鍵盤按鍵）
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-                {['SCRATCH', 'KEY 1 (白)', 'KEY 2 (藍)', 'KEY 3 (白)', 'KEY 4 (藍)', 'KEY 5 (白)'].map(
-                  (label, idx) => {
-                    const active =
-                      capturingTarget?.mode === '5k+s' && capturingTarget.index === idx;
-                    return (
-                      <button
-                        key={label}
-                        className={`neon-btn ${active ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
-                        style={{
-                          flexDirection: 'column',
-                          gap: 2,
-                          padding: '8px 6px',
-                          borderColor:
-                            idx === 0
-                              ? 'rgba(244,63,94,0.5)'
-                              : idx === 2 || idx === 4
-                              ? 'rgba(56,189,248,0.45)'
-                              : undefined,
-                        }}
-                        onClick={() => setCapturingTarget({ mode: '5k+s', index: idx })}
-                      >
-                        <span style={{ fontSize: 10, color: '#94a3b8' }}>{label}</span>
-                        <span className="font-display" style={{ fontSize: 13 }}>
-                          {active
-                            ? '請按按鍵...'
-                            : formatKeyCode(settings.keyBindings['5k+s'].lanes[idx])}
-                        </span>
-                      </button>
-                    );
-                  }
-                )}
-              </div>
-
-              <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 12, color: '#94a3b8' }}>轉盤第二輔助鍵（方便連搓）</span>
-                <button
-                  className={`neon-btn ${
-                    capturingTarget?.mode === '5k+s' && capturingTarget.index === 'scratchAlt'
-                      ? 'neon-btn-primary'
-                      : 'neon-btn-ghost'
-                  }`}
-                  style={{ padding: '5px 12px', fontSize: 12 }}
-                  onClick={() => setCapturingTarget({ mode: '5k+s', index: 'scratchAlt' })}
-                >
-                  {capturingTarget?.mode === '5k+s' && capturingTarget.index === 'scratchAlt'
-                    ? '請按按鍵...'
-                    : formatKeyCode(settings.keyBindings['5k+s'].scratchAlt)}
-                </button>
-              </div>
-            </div>
-
-            <div
-              style={{
-                padding: 12,
-                borderRadius: 12,
-                background: 'rgba(15, 23, 42, 0.7)',
-                border: '1px solid rgba(148,163,184,0.16)',
-              }}
-            >
-              <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 8 }}>
-                4K 休閒模式（雙側佈局時左 2 軌、右 2 軌）
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                {['左 1', '左 2', '右 1', '右 2'].map((label, idx) => {
-                  const active =
-                    capturingTarget?.mode === '4k' && capturingTarget.index === idx;
-                  return (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                {keyBindingsExpanded && (
+                  <>
                     <button
-                      key={label}
-                      className={`neon-btn ${active ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
-                      style={{ flexDirection: 'column', gap: 2, padding: '8px 6px' }}
-                      onClick={() => setCapturingTarget({ mode: '4k', index: idx })}
+                      type="button"
+                      className="neon-btn neon-btn-ghost"
+                      style={{ padding: '4px 9px', fontSize: 11 }}
+                      onClick={() => update('keyBindings', DEFAULT_KEY_BINDINGS_FLAT)}
                     >
-                      <span style={{ fontSize: 10, color: '#94a3b8' }}>{label}</span>
-                      <span className="font-display" style={{ fontSize: 13 }}>
-                        {active
-                          ? '...'
-                          : formatKeyCode(settings.keyBindings['4k'].lanes[idx])}
-                      </span>
+                      平排預設
                     </button>
-                  );
-                })}
+                    <button
+                      type="button"
+                      className="neon-btn neon-btn-ghost"
+                      style={{ padding: '4px 9px', fontSize: 11 }}
+                      onClick={() => update('keyBindings', CLASSIC_BM98_KEY_BINDINGS)}
+                    >
+                      BM98 經典 (ZSXDC)
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="neon-btn neon-btn-ghost"
+                  style={{ padding: '5px 10px', fontSize: 11.5 }}
+                  onClick={() => {
+                    if (keyBindingsExpanded) setCapturingTarget(null);
+                    setKeyBindingsExpanded((prev) => !prev);
+                  }}
+                >
+                  {keyBindingsExpanded ? (
+                    <>
+                      <ChevronUp size={14} /> 收合鍵位
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown size={14} /> 展開鍵位
+                    </>
+                  )}
+                </button>
               </div>
             </div>
+
+            {capturingTarget && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'rgba(244, 63, 94, 0.16)',
+                  border: '1.5px solid rgba(244, 63, 94, 0.72)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: 12.5, color: '#ffe4e6', fontWeight: 700 }}>
+                  等待鍵盤按鍵輸入中…（手機無 ESC 鍵請點右側按鈕退出）
+                </span>
+                <button
+                  type="button"
+                  className="neon-btn neon-btn-primary"
+                  style={{ padding: '6px 14px', fontSize: 12, flexShrink: 0 }}
+                  onClick={() => setCapturingTarget(null)}
+                >
+                  <X size={14} /> 取消捕獲
+                </button>
+              </div>
+            )}
+
+            {!keyBindingsExpanded ? (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: 'rgba(15, 23, 42, 0.58)',
+                  border: '1px dashed rgba(148,163,184,0.28)',
+                  fontSize: 12,
+                  color: '#94a3b8',
+                  lineHeight: 1.5,
+                }}
+              >
+                行動裝置預設收合實體鍵盤綁定區以節省空間；若使用外接藍牙鍵盤，請點上方「展開鍵位」進行自訂。
+              </div>
+            ) : (
+              <>
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 12,
+                    background: 'rgba(15, 23, 42, 0.7)',
+                    border: '1px solid rgba(148,163,184,0.16)',
+                  }}
+                >
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 8 }}>
+                    5K + 轉盤模式（點選按鈕後按下新鍵盤按鍵）
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                    {['SCRATCH', 'KEY 1 (白)', 'KEY 2 (藍)', 'KEY 3 (白)', 'KEY 4 (藍)', 'KEY 5 (白)'].map(
+                      (label, idx) => {
+                        const active =
+                          capturingTarget?.mode === '5k+s' && capturingTarget.index === idx;
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            className={`neon-btn ${active ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                            style={{
+                              flexDirection: 'column',
+                              gap: 2,
+                              padding: '8px 6px',
+                              borderColor:
+                                idx === 0
+                                  ? 'rgba(244,63,94,0.5)'
+                                  : idx === 2 || idx === 4
+                                  ? 'rgba(56,189,248,0.45)'
+                                  : undefined,
+                            }}
+                            onClick={() => setCapturingTarget({ mode: '5k+s', index: idx })}
+                          >
+                            <span style={{ fontSize: 10, color: '#94a3b8' }}>{label}</span>
+                            <span className="font-display" style={{ fontSize: 13 }}>
+                              {active
+                                ? '請按按鍵...'
+                                : formatKeyCode(settings.keyBindings['5k+s'].lanes[idx])}
+                            </span>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+
+                  <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontSize: 12, color: '#94a3b8' }}>轉盤第二輔助鍵（方便連搓）</span>
+                    <button
+                      type="button"
+                      className={`neon-btn ${
+                        capturingTarget?.mode === '5k+s' && capturingTarget.index === 'scratchAlt'
+                          ? 'neon-btn-primary'
+                          : 'neon-btn-ghost'
+                      }`}
+                      style={{ padding: '5px 12px', fontSize: 12 }}
+                      onClick={() => setCapturingTarget({ mode: '5k+s', index: 'scratchAlt' })}
+                    >
+                      {capturingTarget?.mode === '5k+s' && capturingTarget.index === 'scratchAlt'
+                        ? '請按按鍵...'
+                        : formatKeyCode(settings.keyBindings['5k+s'].scratchAlt)}
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 12,
+                    background: 'rgba(15, 23, 42, 0.7)',
+                    border: '1px solid rgba(148,163,184,0.16)',
+                  }}
+                >
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 8 }}>
+                    4K 休閒模式（雙側佈局時左 2 軌、右 2 軌）
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                    {['左 1', '左 2', '右 1', '右 2'].map((label, idx) => {
+                      const active =
+                        capturingTarget?.mode === '4k' && capturingTarget.index === idx;
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          className={`neon-btn ${active ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                          style={{ flexDirection: 'column', gap: 2, padding: '8px 6px' }}
+                          onClick={() => setCapturingTarget({ mode: '4k', index: idx })}
+                        >
+                          <span style={{ fontSize: 10, color: '#94a3b8' }}>{label}</span>
+                          <span className="font-display" style={{ fontSize: 13 }}>
+                            {active
+                              ? '...'
+                              : formatKeyCode(settings.keyBindings['4k'].lanes[idx])}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
 
             <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'space-between', paddingTop: 6 }}>
               <button
