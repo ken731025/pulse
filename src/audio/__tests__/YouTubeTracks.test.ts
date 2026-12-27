@@ -18,17 +18,30 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     ]);
   });
 
-  it('正確收錄 Flower Dance (3張手編譜) 與 4 首 cranky BM98 曲目 (共 11 張譜面)', () => {
+  it('正確收錄 Croatian Rhapsody (3張4K譜)、Flower Dance (3張譜) 與 4 首 cranky BM98 曲目 (共 14 張譜面)', () => {
     expect(FEATURED_YOUTUBE_TRACKS).toHaveLength(4);
     const charts = getFeaturedYouTubeCharts();
-    expect(charts).toHaveLength(11);
+    expect(charts).toHaveLength(14);
 
     const ids = new Set(charts.map((c) => c.youtubeVideoId));
+    expect(ids.has('o3kuoEMyJGI')).toBe(true);
     expect(ids.has('3ZIFNKYQj7g')).toBe(true);
     expect(ids.has('p1bRqiIX1uE')).toBe(true);
     expect(ids.has('CnrBaPQIoLA')).toBe(true);
     expect(ids.has('UUfakd1HyK0')).toBe(true);
     expect(ids.has('0EljVSI2Y94')).toBe(true);
+
+    // 驗證 Croatian Rhapsody 三個難度全數為 4K、4.5 秒起音且密度嚴格遞增
+    const crCharts = charts.filter((c) => c.youtubeVideoId === 'o3kuoEMyJGI');
+    expect(crCharts).toHaveLength(3);
+    expect(crCharts.map((c) => c.difficulty)).toEqual(['NORMAL', 'HARD', 'ANOTHER']);
+    for (const cr of crCharts) {
+      expect(cr.keyMode).toBe('4k');
+      expect(cr.bpm).toBe(96);
+      expect(cr.notes[0].timeMs).toBeGreaterThanOrEqual(4_500);
+    }
+    expect(crCharts[0].notes.length).toBeLessThan(crCharts[1].notes.length);
+    expect(crCharts[1].notes.length).toBeLessThan(crCharts[2].notes.length);
 
     // 驗證 Flower Dance 前 26 秒太空對話留白與三難度遞增密度
     const fdCharts = charts.filter((c) => c.youtubeVideoId === '3ZIFNKYQj7g');

@@ -1,4 +1,5 @@
 import type { ChartNote, DifficultyName, KeyMode, PulseChart } from '../types/chart';
+import { getCroatianRhapsodyCharts } from './CroatianRhapsodyChart';
 import { getFlowerDanceCharts } from './FlowerDanceChart';
 
 export interface YouTubeTrackBlueprint {
@@ -283,7 +284,10 @@ export function buildRhythmicYouTubeNotes(
 }
 
 export function getFeaturedYouTubeCharts(savedOffsets?: Record<string, number>): PulseChart[] {
-  const charts: PulseChart[] = [...getFlowerDanceCharts(savedOffsets)];
+  const charts: PulseChart[] = [
+    ...getCroatianRhapsodyCharts(savedOffsets),
+    ...getFlowerDanceCharts(savedOffsets),
+  ];
   for (const bp of FEATURED_YOUTUBE_TRACKS) {
     for (const keyMode of ['5k+s', '4k'] as KeyMode[]) {
       const id = `yt-${bp.videoId}-${keyMode}`;
