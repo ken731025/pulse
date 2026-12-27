@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Check,
@@ -70,6 +70,14 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   onBackToSelect,
 }) => {
   const rankMeta = RANK_STYLE[result.rank] ?? RANK_STYLE.F;
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // 每次進入結算頁都從最頂端開始顯示分數與評級
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [result.playedAt, result.chartId]);
   const roast = useMemo(() => getRoastTitle(result), [result]);
   // 鎖定進入結算時的原始 Offset，避免套用建議值後重複疊加計算
   const [playedOffsetMs] = useState<number>(currentOffsetMs);
@@ -217,23 +225,33 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
   return (
     <div
+      ref={scrollContainerRef}
       className="arcade-bg"
       style={{
         width: '100%',
         height: '100%',
         display: 'flex',
+        flexDirection: 'column',
         alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
+        justifyContent: 'flex-start',
+        paddingTop: 'max(18px, calc(env(safe-area-inset-top, 0px) + 12px))',
+        paddingBottom: 'max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px))',
+        paddingLeft: 'max(14px, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(14px, env(safe-area-inset-right, 0px))',
         overflowY: 'auto',
+        overflowX: 'hidden',
+        overscrollBehaviorY: 'contain',
+        WebkitOverflowScrolling: 'touch',
       }}
     >
       <div
         className="glass-panel"
         style={{
           width: 'min(980px, 100%)',
+          margin: 'auto 0',
+          flexShrink: 0,
           borderRadius: 20,
-          padding: 28,
+          padding: 'clamp(16px, 4vw, 28px)',
           position: 'relative',
           zIndex: 1,
         }}
@@ -242,8 +260,10 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: 12,
             borderBottom: '1px solid rgba(148,163,184,0.18)',
             paddingBottom: 18,
             marginBottom: 22,
@@ -1044,6 +1064,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'flex-end',
             gap: 12,
             marginTop: 24,
