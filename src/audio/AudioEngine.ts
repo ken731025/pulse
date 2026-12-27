@@ -29,6 +29,7 @@ export class AudioEngine {
   private mainSource: AudioBufferSourceNode | null = null;
   private videoElement: HTMLVideoElement | null = null;
   private useVideoAudio = false;
+  private lastVideoSeekAtMs = 0;
 
   // BMS 模式狀態
   private keysounds = new Map<string, AudioBuffer>();
@@ -171,6 +172,7 @@ export class AudioEngine {
     this.mainBuffer = buffer;
     this.videoElement = videoEl ?? null;
     this.useVideoAudio = false;
+    this.lastVideoSeekAtMs = 0;
     if (this.videoElement) {
       this.videoElement.muted = true;
     }
@@ -182,6 +184,7 @@ export class AudioEngine {
     this.mainBuffer = null;
     this.videoElement = videoEl;
     this.useVideoAudio = true;
+    this.lastVideoSeekAtMs = 0;
     this.videoElement.muted = false;
     this.videoElement.volume = this.masterVolume;
   }
@@ -318,6 +321,7 @@ export class AudioEngine {
     this.paused = false;
     this.pausedAtMs = 0;
     this.playbackRate = 1.0;
+    this.lastVideoSeekAtMs = 0;
     this.applyChronoFilter(1.0);
     this.stopSourcesOnly();
     if (this.videoElement) {
@@ -347,11 +351,15 @@ export class AudioEngine {
   }
 
   /**
-   * 在動畫迴圈中呼叫：確保外部 `<video>` 與 AudioContext 主時鐘保持 ±35ms 內同步
+   * 在動畫迴圈中呼叫：確保外部 `<video>` 與 AudioContext 主時鐘平滑同步，避免頻繁硬 seek 造成解碼掉幀
+   * - drift < 80ms：完全不干預，維持原生硬體解碼滿幀輸出
+   * - 80ms <= drift <= 350ms：微調 playbackRate (±4%) 無縫追幀，0 次硬 seek
+   * - drift > 350ms 且距上次 seek > 1000ms（且非 seeking 中）：才執行一次硬 seek 對齊
    */
   public syncVideoElement(videoEl: HTMLVideoElement | null): void {
     if (!videoEl) return;
     const nowMs = this.getCurrentTimeMs();
+    const perfNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     if (!this.playing) {
       if (!videoEl.paused) videoEl.pause();
@@ -360,9 +368,15 @@ export class AudioEngine {
 
     if (nowMs < 0) {
       if (!videoEl.paused) videoEl.pause();
-      if (Math.abs(videoEl.currentTime) > 0.05) {
+      if (
+        videoEl.readyState >= 2 &&
+        !videoEl.seeking &&
+        Math.abs(videoEl.currentTime) > 0.12 &&
+        perfNow - this.lastVideoSeekAtMs > 500
+      ) {
         try {
           videoEl.currentTime = 0;
+          this.lastVideoSeekAtMs = perfNow;
         } catch {
           // ignore
         }
@@ -376,11 +390,19 @@ export class AudioEngine {
       return;
     }
 
-    if (videoEl.paused && videoEl.readyState >= 2) {
+    if (videoEl.readyState < 2 || videoEl.seeking) {
+      return;
+    }
+
+    const signedDrift = targetSec - videoEl.currentTime;
+    const absDrift = Math.abs(signedDrift);
+
+    if (videoEl.paused) {
       videoEl.playbackRate = this.playbackRate;
-      if (Math.abs(videoEl.currentTime - targetSec) > 0.06) {
+      if (absDrift > 0.12 && perfNow - this.lastVideoSeekAtMs > 400) {
         try {
           videoEl.currentTime = targetSec;
+          this.lastVideoSeekAtMs = perfNow;
         } catch {
           // ignore
         }
@@ -389,19 +411,36 @@ export class AudioEngine {
       return;
     }
 
-    if (Math.abs(videoEl.playbackRate - this.playbackRate) > 0.01) {
-      try {
-        videoEl.playbackRate = this.playbackRate;
-      } catch {
-        // ignore
+    // 1. 嚴重漂移（> 350ms，例如切頁/卡頓後恢復）：加上 1000ms 冷卻保護才硬 seek
+    if (absDrift > 0.35) {
+      if (perfNow - this.lastVideoSeekAtMs > 1000) {
+        try {
+          videoEl.currentTime = targetSec;
+          this.lastVideoSeekAtMs = perfNow;
+        } catch {
+          // ignore
+        }
       }
+      if (Math.abs(videoEl.playbackRate - this.playbackRate) > 0.005) {
+        try {
+          videoEl.playbackRate = this.playbackRate;
+        } catch {
+          // ignore
+        }
+      }
+      return;
     }
 
-    // 漂移超過 40ms 時做校正，避免頻繁 seek 造成畫面頓挫
-    const drift = Math.abs(videoEl.currentTime - targetSec);
-    if (drift > 0.045 && videoEl.readyState >= 2) {
+    // 2. 輕中度漂移（80ms ~ 350ms）：微調 playbackRate (±4%) 無縫追幀，零硬 seek
+    let desiredRate = this.playbackRate;
+    if (absDrift >= 0.08) {
+      desiredRate = signedDrift > 0 ? this.playbackRate * 1.04 : this.playbackRate * 0.96;
+      desiredRate = Math.max(0.5, Math.min(2.0, desiredRate));
+    }
+
+    if (Math.abs(videoEl.playbackRate - desiredRate) > 0.005) {
       try {
-        videoEl.currentTime = targetSec;
+        videoEl.playbackRate = desiredRate;
       } catch {
         // ignore
       }

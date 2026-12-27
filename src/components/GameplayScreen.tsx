@@ -1715,6 +1715,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 border: '1px solid rgba(56, 189, 248, 0.28)',
                 boxShadow: '0 0 40px rgba(14, 165, 233, 0.16), inset 0 0 30px rgba(0,0,0,0.6)',
                 background: '#050814',
+                contain: 'layout paint',
                 pointerEvents: isYouTube && !ytInteractive ? 'none' : 'auto',
               }
         }
@@ -1786,20 +1787,34 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             )}
           </div>
         ) : chart.videoUrl ? (
-          <video
-            ref={videoRef}
-            src={chart.videoUrl}
-            playsInline
-            muted={Boolean(chart.audioUrl)}
-            preload="auto"
-            style={{
-              width: '100%',
-              height: '100%',
-              objectFit: 'contain',
-              filter: `brightness(${settings.videoBrightness})`,
-              background: '#000',
-            }}
-          />
+          <div style={{ position: 'relative', width: '100%', height: '100%', background: '#000' }}>
+            <video
+              ref={videoRef}
+              src={chart.videoUrl}
+              playsInline
+              muted={Boolean(chart.audioUrl)}
+              preload="auto"
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                background: '#000',
+                transform: 'translateZ(0)',
+                display: 'block',
+              }}
+            />
+            {/* 以純黑半透明疊層取代 CSS filter: brightness()，避免每幀對整個影片做像素著色器重繪掉幀 */}
+            {settings.videoBrightness < 0.99 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: `rgba(0, 0, 0, ${Math.max(0, 1 - settings.videoBrightness)})`,
+                  pointerEvents: 'none',
+                }}
+              />
+            )}
+          </div>
         ) : (
           <canvas
             ref={bgaCanvasRef}
