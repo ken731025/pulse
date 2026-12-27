@@ -246,6 +246,19 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     >
   >(new Map());
   const activeMouseLaneRef = useRef<{ player: 1 | 2; lane: number } | null>(null);
+  // 120Hz 高頻 HUD DOM 直寫 ref（遊玩中分數／進度／血條／ACC／FPS／能量條變化時 0 次 React 主畫面重渲染）
+  const scoreTextRef = useRef<HTMLDivElement | null>(null);
+  const progressTextRef = useRef<HTMLSpanElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const accTextRef = useRef<HTMLDivElement | null>(null);
+  const fpsWrapRef = useRef<HTMLDivElement | null>(null);
+  const fpsValueRef = useRef<HTMLSpanElement | null>(null);
+  const gaugePctRef = useRef<HTMLSpanElement | null>(null);
+  const gaugeBarRef = useRef<HTMLDivElement | null>(null);
+  const exGaugePctRef = useRef<HTMLSpanElement | null>(null);
+  const exGaugeBarRef = useRef<HTMLDivElement | null>(null);
+  const chronoBulletBarRef = useRef<HTMLDivElement | null>(null);
+  const chronoOverclockBarRef = useRef<HTMLDivElement | null>(null);
   const [hud, setHud] = useState<HudSnapshot>({
     score: 0,
     exScore: 0,
@@ -395,6 +408,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         canvas.width = tw;
         canvas.height = th;
       }
+      rendererRef.current.resetDirtyRect();
     };
     syncSize();
     const ro = new ResizeObserver(syncSize);
@@ -782,17 +796,25 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           sharedAudioEngine.start(1800, startFromMs, 1.0);
         }
 
-        // 啟動高幀率動畫循環
-        let lastFrameTime = performance.now();
+        // 啟動高幀率動畫循環（統一使用 rAF timestamp 消除與 performance.now() 的微幅時鐘抖動）
+        let lastFrameTime = -1;
         let lastHudUpdate = 0;
         let lastRectSig = '';
         let fpsFrames = 0;
-        let fpsLastMark = performance.now();
+        let fpsLastMark = -1;
         let currentFps = 60;
+        let lastDiscreteKey = '';
+        let lastAdFlag = false;
+        let lastMutedFlag = false;
+        let lastIntroSec: number | null = null;
 
         const loop = (now: number) => {
           if (cancelled) return;
-          const dtSec = Math.min(0.05, (now - lastFrameTime) / 1000);
+          if (lastFrameTime < 0) {
+            lastFrameTime = now;
+            fpsLastMark = now;
+          }
+          const dtSec = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
           lastFrameTime = now;
 
           fpsFrames++;
@@ -997,14 +1019,17 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             }
           }
 
-          // 節流更新 React HUD（每 125ms 一次，大幅降低 DOM re-render 負擔）
+          // 節流更新 HUD：高頻指標直接寫入 DOM ref（0 次 React 重繪），僅離散狀態變化才呼叫 setState
           if (now - lastHudUpdate > 125) {
             lastHudUpdate = now;
             const isAd = Boolean(ytActive && ytCtrlRef.current?.isAdPlaying());
             if (ytActive) {
-              setAdActive(isAd);
+              if (isAd !== lastAdFlag) {
+                lastAdFlag = isAd;
+                setAdActive(isAd);
+              }
               const rawSt = ytCtrlRef.current?.getRawPlayerState() ?? -1;
-              if (isAd || rawSt === 1) {
+              if ((isAd || rawSt === 1) && ytNeedsClickRef.current) {
                 setYtNeedsClick(false);
               }
               const isMutedNow = Boolean(
@@ -1012,7 +1037,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   ytCtrlRef.current?.isPlaying() &&
                   ytCtrlRef.current?.isMuted()
               );
-              setYtMutedWarning(isMutedNow);
+              if (isMutedNow !== lastMutedFlag) {
+                lastMutedFlag = isMutedNow;
+                setYtMutedWarning(isMutedNow);
+              }
               // 廣告剛略過／結束切回正片瞬間，主動將鍵盤焦點拉回遊戲視窗，立刻可接音符！
               if (prevAdActiveRef.current && !isAd) {
                 if (document.activeElement?.tagName === 'IFRAME') {
@@ -1023,28 +1051,89 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               prevAdActiveRef.current = isAd;
             }
             const untilFirstMs = firstNoteMsRef.current - adjustedSongMs;
-            if (!isAd && clockRunning && untilFirstMs > 1800 && firstNoteMsRef.current >= 5000) {
-              setIntroCountdownSec(Math.ceil(untilFirstMs / 1000));
-            } else {
-              setIntroCountdownSec(null);
+            const nextIntroSec =
+              !isAd && clockRunning && untilFirstMs > 1800 && firstNoteMsRef.current >= 5000
+                ? Math.ceil(untilFirstMs / 1000)
+                : null;
+            if (nextIntroSec !== lastIntroSec) {
+              lastIntroSec = nextIntroSec;
+              setIntroCountdownSec(nextIntroSec);
             }
+
+            const acc = engine.getAccuracy();
+            const gaugePct = Math.round(engine.gauge);
+            const filledSeg = Math.round((engine.gauge / 100) * 50);
+            const barWidthPct = Math.max(0, Math.min(100, (filledSeg / 50) * 100));
             const chronoSnap = chronoRef.current.getSnapshot(now);
-            setHud({
-              score: engine.score,
-              exScore: engine.exScore,
-              combo: engine.combo,
-              gauge: engine.gauge,
-              remainingMisses: engine.remainingMisses,
-              missLimit: engine.missLimit,
-              isDanger: engine.isDanger,
-              accuracy: engine.getAccuracy(),
-              progress: progress01,
-              currentTimeMs: rawSongMs,
-              fps: currentFps,
-              chronoEnergy: chronoSnap.energy,
-              chronoState: chronoSnap.state,
-              chronoCanActivate: chronoSnap.canActivate,
-            });
+            const chronoPct = `${Math.round(chronoSnap.energy)}%`;
+
+            // 直接更新高頻 DOM 文字與進度條（徹底避開整棵 GameplayScreen React reconcile）
+            if (scoreTextRef.current) {
+              scoreTextRef.current.textContent = engine.score.toString().padStart(7, '0');
+            }
+            if (progressTextRef.current) {
+              progressTextRef.current.textContent = `${Math.round(progress01 * 100)}%`;
+            }
+            if (progressBarRef.current) {
+              progressBarRef.current.style.width = `${progress01 * 100}%`;
+            }
+            if (accTextRef.current) {
+              accTextRef.current.textContent = `${acc.toFixed(1)}%`;
+            }
+            if (fpsValueRef.current) {
+              fpsValueRef.current.textContent = String(currentFps);
+            }
+            if (fpsWrapRef.current) {
+              fpsWrapRef.current.style.color = currentFps >= 55 ? '#34d399' : '#facc15';
+            }
+            if (gaugePctRef.current) {
+              gaugePctRef.current.textContent = `${gaugePct}%`;
+              gaugePctRef.current.style.color = engine.gauge >= 80 ? '#34d399' : '#38bdf8';
+            }
+            if (gaugeBarRef.current) {
+              gaugeBarRef.current.style.width = `${barWidthPct}%`;
+              gaugeBarRef.current.style.backgroundSize =
+                filledSeg > 0 ? `${(50 / filledSeg) * 100}% 100%` : '100% 100%';
+            }
+            if (exGaugePctRef.current) {
+              exGaugePctRef.current.textContent = `${gaugePct}%`;
+              exGaugePctRef.current.style.color = engine.isDanger ? '#f43f5e' : '#fde047';
+            }
+            if (exGaugeBarRef.current) {
+              exGaugeBarRef.current.style.width = `${barWidthPct}%`;
+              exGaugeBarRef.current.style.background =
+                filledSeg <= 15
+                  ? '#ef4444'
+                  : 'linear-gradient(90deg, #ef4444 0%, #f43f5e 40%, #fde047 100%)';
+            }
+            if (chronoBulletBarRef.current) {
+              chronoBulletBarRef.current.style.width = chronoPct;
+            }
+            if (chronoOverclockBarRef.current) {
+              chronoOverclockBarRef.current.style.width = chronoPct;
+            }
+
+            // 僅在離散狀態真正改變時觸發 React setHud
+            const discreteKey = `${engine.isDanger ? 1 : 0}:${engine.remainingMisses}:${engine.missLimit}:${chronoSnap.state}:${chronoSnap.canActivate ? 1 : 0}`;
+            if (discreteKey !== lastDiscreteKey) {
+              lastDiscreteKey = discreteKey;
+              setHud({
+                score: engine.score,
+                exScore: engine.exScore,
+                combo: engine.combo,
+                gauge: engine.gauge,
+                remainingMisses: engine.remainingMisses,
+                missLimit: engine.missLimit,
+                isDanger: engine.isDanger,
+                accuracy: acc,
+                progress: progress01,
+                currentTimeMs: rawSongMs,
+                fps: currentFps,
+                chronoEnergy: chronoSnap.energy,
+                chronoState: chronoSnap.state,
+                chronoCanActivate: chronoSnap.canActivate,
+              });
+            }
           }
 
           // 判斷是否觸發關門失敗或曲終
@@ -1827,7 +1916,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           />
         )}
 
-        {/* 影片角落精緻曲目浮水印 */}
+        {/* 影片角落精緻曲目浮水印（移除 backdrop-filter 避免每幀對播放中的影片做模糊讀回合成） */}
         <div
           style={{
             position: 'absolute',
@@ -1835,9 +1924,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             right: 14,
             padding: '5px 11px',
             borderRadius: 8,
-            background: 'rgba(2, 6, 23, 0.58)',
-            border: '1px solid rgba(148,163,184,0.2)',
-            backdropFilter: 'blur(6px)',
+            background: 'rgba(2, 6, 23, 0.78)',
+            border: '1px solid rgba(148,163,184,0.24)',
             textAlign: 'right',
             pointerEvents: 'none',
           }}
@@ -2249,6 +2337,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
           <div style={{ textAlign: 'right' }}>
             <div
+              ref={scoreTextRef}
               className="font-display"
               style={{ fontSize: compactHud ? 15 : 20, fontWeight: 900, color: '#22d3ee' }}
             >
@@ -2363,6 +2452,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   }}
                 >
                   <div
+                    ref={chronoBulletBarRef}
                     style={{
                       width: `${Math.round(hud.chronoEnergy)}%`,
                       height: '100%',
@@ -2433,6 +2523,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   }}
                 >
                   <div
+                    ref={chronoOverclockBarRef}
                     style={{
                       width: `${Math.round(hud.chronoEnergy)}%`,
                       height: '100%',
@@ -2521,6 +2612,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   EX-HARD GAUGE (歸零強制關門)
                 </span>
                 <span
+                  ref={exGaugePctRef}
                   className="font-display"
                   style={{
                     color: hud.isDanger ? '#f43f5e' : '#fde047',
@@ -2541,6 +2633,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 }}
               >
                 <div
+                  ref={exGaugeBarRef}
                   style={{
                     width: `${Math.max(0, Math.min(100, (filledSegments / gaugeSegments) * 100))}%`,
                     height: '100%',
@@ -2568,6 +2661,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   GROOVE GAUGE {!compactHud && settings.gaugeMode === 'bm98-normal' ? '(80% CLEAR)' : ''}
                 </span>
                 <span
+                  ref={gaugePctRef}
                   className="font-display"
                   style={{
                     color: hud.gauge >= 80 ? '#34d399' : '#38bdf8',
@@ -2589,6 +2683,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 }}
               >
                 <div
+                  ref={gaugeBarRef}
                   style={{
                     width: `${Math.max(0, Math.min(100, (filledSegments / gaugeSegments) * 100))}%`,
                     height: '100%',
@@ -2619,10 +2714,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           <div style={{ flex: 1, maxWidth: 260, position: 'relative' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: compactHud ? 9 : 11, color: '#94a3b8', marginBottom: compactHud ? 3 : 5 }}>
               <span>PROGRESS</span>
-              <span className="font-display">{Math.round(hud.progress * 100)}%</span>
+              <span ref={progressTextRef} className="font-display">{Math.round(hud.progress * 100)}%</span>
             </div>
             <div style={{ position: 'relative', height: 6, borderRadius: 99, background: 'rgba(30,41,59,0.9)' }}>
               <div
+                ref={progressBarRef}
                 style={{
                   width: `${hud.progress * 100}%`,
                   height: '100%',
@@ -2678,15 +2774,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         <div style={{ display: 'flex', gap: compactHud ? 12 : 20, alignItems: 'center', flexShrink: 0 }}>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: 9, color: '#94a3b8' }}>ACC</div>
-            <div className="font-display" style={{ fontSize: compactHud ? 13 : 17, color: '#facc15' }}>
+            <div ref={accTextRef} className="font-display" style={{ fontSize: compactHud ? 13 : 17, color: '#facc15' }}>
               {hud.accuracy.toFixed(1)}%
             </div>
           </div>
           {!portraitMobile && (
             <div style={{ textAlign: 'right' }}>
               <div style={{ fontSize: 9, color: '#94a3b8' }}>FPS / SPD</div>
-              <div className="font-display" style={{ fontSize: compactHud ? 12 : 15, color: hud.fps >= 55 ? '#34d399' : '#facc15' }}>
-                {hud.fps} <span style={{ color: '#94a3b8', fontSize: 11 }}>• {settings.hiSpeed.toFixed(1)}x</span>
+              <div ref={fpsWrapRef} className="font-display" style={{ fontSize: compactHud ? 12 : 15, color: hud.fps >= 55 ? '#34d399' : '#facc15' }}>
+                <span ref={fpsValueRef}>{hud.fps}</span> <span style={{ color: '#94a3b8', fontSize: 11 }}>• {settings.hiSpeed.toFixed(1)}x</span>
               </div>
             </div>
           )}

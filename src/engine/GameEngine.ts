@@ -98,6 +98,8 @@ export class GameEngine {
   public scoreBuckets: number[] = [];
   private lastSampledBucket = -1;
   private totalJudgeUnits: number;
+  /** 單調遞增活躍游標：略過已判定（hit / missed）的音符前綴，讓 120Hz 每幀更新降為 O(1) */
+  private updateStartIndex = 0;
 
   constructor(
     chart: PulseChart,
@@ -152,6 +154,9 @@ export class GameEngine {
       }
     }
     this.totalJudgeUnits = this.recomputeTotalJudgeUnits();
+    if (this.updateStartIndex > this.notes.length) {
+      this.updateStartIndex = this.notes.length;
+    }
   }
 
   public static classifyDelta(
@@ -180,7 +185,9 @@ export class GameEngine {
     let nearestKeysound: string | undefined;
     let nearestKsDist = Infinity;
 
-    for (const note of this.notes) {
+    const startIdx = Math.max(0, this.updateStartIndex - 8);
+    for (let i = startIdx; i < this.notes.length; i++) {
+      const note = this.notes[i];
       if (note.lane !== lane) continue;
 
       if (note.keysoundId) {
@@ -238,7 +245,8 @@ export class GameEngine {
     if (lane < 0 || lane >= this.lanePressed.length) return null;
     this.lanePressed[lane] = false;
 
-    for (const note of this.notes) {
+    for (let i = this.updateStartIndex; i < this.notes.length; i++) {
+      const note = this.notes[i];
       if (note.lane !== lane || note.state !== 'holding' || !note.endTimeMs) continue;
       const deltaMs = songTimeMs - note.endTimeMs;
       const absDelta = Math.abs(deltaMs);
@@ -283,7 +291,17 @@ export class GameEngine {
       this.scratchVelocity = baseScratchVel;
     }
 
-    for (const note of this.notes) {
+    // 推進單調活躍游標，略過前方已完全結束（hit / missed）的音符
+    while (
+      this.updateStartIndex < this.notes.length &&
+      (this.notes[this.updateStartIndex].state === 'hit' ||
+        this.notes[this.updateStartIndex].state === 'missed')
+    ) {
+      this.updateStartIndex++;
+    }
+
+    for (let i = this.updateStartIndex; i < this.notes.length; i++) {
+      const note = this.notes[i];
       if (note.state === 'pending') {
         if (songTimeMs - note.timeMs > this.windows.MISS) {
           note.state = 'missed';
