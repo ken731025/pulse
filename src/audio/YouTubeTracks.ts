@@ -1,4 +1,5 @@
 import type { ChartNote, DifficultyName, KeyMode, PulseChart } from '../types/chart';
+import { CRANKY_REAL_TRACKS, getCrankyRealChart } from './CrankyRealCharts';
 import { getCroatianRhapsodyCharts } from './CroatianRhapsodyChart';
 import { getFlowerDanceCharts } from './FlowerDanceChart';
 
@@ -21,19 +22,19 @@ export interface YouTubeTrackBlueprint {
 }
 
 /**
- * 經典 BM98 精選收錄（cranky 傳奇名曲 4 首，已校正為實際影片長度）
+ * 經典 BM98 精選收錄（cranky 傳奇名曲 4 首，皆經 STFT SuperFlux 實測真實波形片長與起音對拍）
  */
 export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
   {
     videoId: 'p1bRqiIX1uE',
     title: '1st Anniversary',
-    subtitle: 'BM98 ~The Best!~',
+    subtitle: CRANKY_REAL_TRACKS['p1bRqiIX1uE'].subtitle,
     artist: 'cranky',
     genre: 'LATIN DISCO',
     bpm: 120,
-    defaultOffsetMs: 3200,
-    durationMs: 95_000,
-    tailMarginMs: 4500,
+    defaultOffsetMs: 0,
+    durationMs: CRANKY_REAL_TRACKS['p1bRqiIX1uE'].durationMs,
+    tailMarginMs: 4200,
     coverAccent: '#fb923c',
     style: 'latin-disco',
     levels: {
@@ -44,13 +45,13 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
   {
     videoId: 'CnrBaPQIoLA',
     title: 'Sagittarius',
-    subtitle: 'BM98 ~The Best!~',
+    subtitle: CRANKY_REAL_TRACKS['CnrBaPQIoLA'].subtitle,
     artist: 'cranky',
     genre: 'DUTCH TRANCE',
     bpm: 148,
-    defaultOffsetMs: 3200,
-    durationMs: 98_000,
-    tailMarginMs: 4500,
+    defaultOffsetMs: 0,
+    durationMs: CRANKY_REAL_TRACKS['CnrBaPQIoLA'].durationMs,
+    tailMarginMs: 4050,
     coverAccent: '#38bdf8',
     style: 'dutch-trance',
     levels: {
@@ -61,13 +62,13 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
   {
     videoId: 'UUfakd1HyK0',
     title: '07xx1999 complete',
-    subtitle: 'BM98 ~The Best!~',
+    subtitle: CRANKY_REAL_TRACKS['UUfakd1HyK0'].subtitle,
     artist: 'cranky with Queen P.A.L',
     genre: 'TRANCE POP',
     bpm: 170,
-    defaultOffsetMs: 3200,
-    durationMs: 85_000,
-    tailMarginMs: 4500,
+    defaultOffsetMs: 0,
+    durationMs: CRANKY_REAL_TRACKS['UUfakd1HyK0'].durationMs,
+    tailMarginMs: 4400,
     coverAccent: '#e879f9',
     style: 'trance-pop',
     levels: {
@@ -78,13 +79,13 @@ export const FEATURED_YOUTUBE_TRACKS: YouTubeTrackBlueprint[] = [
   {
     videoId: '0EljVSI2Y94',
     title: 'Party4U "NanTa Clause mix"',
-    subtitle: 'BM98 ~The Best!~',
+    subtitle: CRANKY_REAL_TRACKS['0EljVSI2Y94'].subtitle,
     artist: 'cranky',
     genre: 'RAVE',
     bpm: 159,
-    defaultOffsetMs: 3200,
-    durationMs: 99_000,
-    tailMarginMs: 4500,
+    defaultOffsetMs: 0,
+    durationMs: CRANKY_REAL_TRACKS['0EljVSI2Y94'].durationMs,
+    tailMarginMs: 4050,
     coverAccent: '#f43f5e',
     style: 'rave',
     levels: {
@@ -290,6 +291,12 @@ export function getFeaturedYouTubeCharts(savedOffsets?: Record<string, number>):
   ];
   for (const bp of FEATURED_YOUTUBE_TRACKS) {
     for (const keyMode of ['5k+s', '4k'] as KeyMode[]) {
+      const realChart = getCrankyRealChart(bp.videoId, keyMode, savedOffsets);
+      if (realChart) {
+        charts.push(realChart);
+        continue;
+      }
+
       const id = `yt-${bp.videoId}-${keyMode}`;
       const lv = bp.levels[keyMode];
       const offsetMs = savedOffsets?.[id] ?? bp.defaultOffsetMs;

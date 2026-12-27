@@ -94,6 +94,79 @@ describe('YouTubeTracks & Space Scratch Key', () => {
     }
   });
 
+  it('Flower Dance 四個難度皆由 26,465ms 起音且時間點嚴格滿足 NORMAL ⊂ HARD ⊂ ANOTHER ⊂ MASTER', () => {
+    const charts = getFeaturedYouTubeCharts();
+    const fdCharts = charts.filter((c) => c.youtubeVideoId === '3ZIFNKYQj7g');
+    expect(fdCharts).toHaveLength(4);
+    expect(fdCharts.map((c) => c.difficulty)).toEqual(['NORMAL', 'HARD', 'ANOTHER', 'MASTER']);
+
+    for (const fd of fdCharts) {
+      expect(fd.notes[0].timeMs).toBe(26_465);
+    }
+
+    const [normalTimes, hardTimes, anotherTimes, masterTimes] = fdCharts.map(
+      (c) => new Set(c.notes.map((n) => n.timeMs))
+    );
+
+    expect(normalTimes.size).toBeLessThan(hardTimes.size);
+    expect(hardTimes.size).toBeLessThan(anotherTimes.size);
+    expect(anotherTimes.size).toBeLessThan(masterTimes.size);
+
+    for (const t of normalTimes) {
+      expect(hardTimes.has(t)).toBe(true);
+    }
+    for (const t of hardTimes) {
+      expect(anotherTimes.has(t)).toBe(true);
+    }
+    for (const t of anotherTimes) {
+      expect(masterTimes.has(t)).toBe(true);
+    }
+  });
+
+  it('4 首 cranky BM98 曲目的 8 張譜面均無同軌 < 65ms 重疊、5K+S 轉盤數量合理且所有音符落於片尾 4 秒前', () => {
+    const crankyVideoIds = new Set(['p1bRqiIX1uE', 'CnrBaPQIoLA', 'UUfakd1HyK0', '0EljVSI2Y94']);
+    const charts = getFeaturedYouTubeCharts();
+    const crankyCharts = charts.filter(
+      (c) => c.youtubeVideoId !== undefined && crankyVideoIds.has(c.youtubeVideoId)
+    );
+    expect(crankyCharts).toHaveLength(8);
+
+    const scratchCharts = crankyCharts.filter((c) => c.keyMode === '5k+s');
+    const fourKeyCharts = crankyCharts.filter((c) => c.keyMode === '4k');
+    expect(scratchCharts).toHaveLength(4);
+    expect(fourKeyCharts).toHaveLength(4);
+
+    for (const chart of crankyCharts) {
+      const maxAllowedMs = chart.durationMs - 4000;
+      const byLane = new Map<number, typeof chart.notes>();
+
+      for (const n of chart.notes) {
+        expect(n.timeMs + chart.offsetMs).toBeLessThanOrEqual(maxAllowedMs);
+        if (n.endTimeMs !== undefined) {
+          expect(n.endTimeMs).toBeGreaterThan(n.timeMs);
+          expect(n.endTimeMs + chart.offsetMs).toBeLessThanOrEqual(maxAllowedMs);
+        }
+        const arr = byLane.get(n.lane) ?? [];
+        arr.push(n);
+        byLane.set(n.lane, arr);
+      }
+
+      for (const [, laneNotes] of byLane) {
+        const sorted = [...laneNotes].sort((a, b) => a.timeMs - b.timeMs);
+        for (let i = 1; i < sorted.length; i++) {
+          const prevEnd = sorted[i - 1].endTimeMs ?? sorted[i - 1].timeMs;
+          expect(sorted[i].timeMs - prevEnd).toBeGreaterThanOrEqual(65);
+        }
+      }
+
+      if (chart.keyMode === '5k+s') {
+        const scratchCount = chart.notes.filter((n) => n.lane === 0).length;
+        expect(scratchCount).toBeGreaterThanOrEqual(30);
+        expect(scratchCount).toBeLessThanOrEqual(160);
+      }
+    }
+  });
+
   it('正確從各種 YouTube 網址萃取 Video ID', () => {
     expect(
       extractYouTubeVideoId(
