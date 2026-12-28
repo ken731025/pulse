@@ -15,7 +15,20 @@
 
 ### 方法 B：安裝原生 iOS App
 
-這個 repo 已包含 Capacitor iOS 專案。實機安裝需要一台 Mac、Xcode，以及你自己的 Apple ID。
+這個 repo 已包含 Capacitor iOS 專案。Windows 可用 GitHub 建置出的 IPA，再用 Sideloadly 安裝。Mac 則可直接用 Xcode。
+
+#### Windows + Sideloadly
+
+1. 到 GitHub Actions 下載 `PULSE-ipa` 產物，解壓得到 `PULSE.ipa`
+2. 安裝 Apple 的 iTunes / Apple Devices，以及 [Sideloadly](https://sideloadly.io/)
+3. 用傳輸線接上 iPhone，解鎖並點「信任」
+4. 打開 Sideloadly，選取 `PULSE.ipa`，輸入你的 Apple ID，按 Start
+5. 到 iPhone 的「設定 → 一般 → VPN 與裝置管理」信任開發者
+6. 若系統要求，到「設定 → 隱私權與安全性 → 開發者模式」打開開發者模式
+
+免費 Apple ID 簽出的 App 約 7 天需要重簽一次。
+
+#### Mac + Xcode
 
 ```bash
 npm install
