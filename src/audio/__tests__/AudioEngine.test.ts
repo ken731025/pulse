@@ -98,3 +98,31 @@ describe('AudioEngine.syncVideoElement', () => {
     nowSpy.mockRestore();
   });
 });
+
+describe('AudioEngine fallback clock', () => {
+  it('advances with wall clock when AudioContext.currentTime stays frozen', () => {
+    const engine = new AudioEngine();
+    const internal = engine as unknown as {
+      ctx: { currentTime: number };
+      playing: boolean;
+      startCtxTime: number;
+      playbackRate: number;
+      lastObservedCtxTime: number;
+      lastObservedWallMs: number;
+    };
+    internal.ctx = { currentTime: 2 };
+    internal.playing = true;
+    internal.startCtxTime = 2;
+    internal.playbackRate = 1;
+    internal.lastObservedCtxTime = 2;
+    internal.lastObservedWallMs = 1_000;
+
+    const nowSpy = vi.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(1_400);
+    expect(engine.getCurrentTimeMs()).toBe(0);
+    nowSpy.mockReturnValue(1_800);
+    expect(engine.getCurrentTimeMs()).toBeGreaterThan(350);
+
+    nowSpy.mockRestore();
+  });
+});

@@ -44,6 +44,11 @@ export class AudioEngine {
   private playing = false;
   private paused = false;
   private playbackRate = 1.0;
+  private lastObservedCtxTime = -1;
+  private lastObservedWallMs = 0;
+  private usingFallbackClock = false;
+  private fallbackStartWallMs = 0;
+  private fallbackStartSongMs = 0;
 
   // 音量與設定
   private masterVolume = 0.85;
@@ -56,6 +61,7 @@ export class AudioEngine {
 
   // 防止重複綁定 statechange 監聽器
   private stateChangeBoundCtx: AudioContext | null = null;
+  private keepAliveOsc: OscillatorNode | null = null;
   private readonly handleAudioContextStateChange = (): void => {
     if (!this.ctx) return;
     this.resumeIfInterrupted(this.ctx);
@@ -123,6 +129,27 @@ export class AudioEngine {
       src.buffer = silent;
       src.connect(ctx.destination);
       src.start(0);
+    } catch {
+      // ignore
+    }
+    this.startSilentKeepAlive(ctx);
+  }
+
+  public isContextRunning(): boolean {
+    return Boolean(this.ctx && (this.ctx.state as string) === 'running');
+  }
+
+  private startSilentKeepAlive(ctx: AudioContext): void {
+    if (this.keepAliveOsc) return;
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.00001;
+      osc.frequency.value = 20;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      this.keepAliveOsc = osc;
     } catch {
       // ignore
     }
@@ -230,6 +257,7 @@ export class AudioEngine {
 
   public start(leadInMs = 1800, startOffsetMs = 0, rate = 1.0): void {
     const ctx = this.ensureContext();
+    this.unlockForMobile();
     this.stopSourcesOnly();
 
     this.playbackRate = Math.max(0.5, Math.min(2.0, Number.isFinite(rate) ? rate : 1.0));
@@ -239,6 +267,7 @@ export class AudioEngine {
     this.startCtxTime = ctx.currentTime - initialSongMs / (1000 * this.playbackRate);
     this.playing = true;
     this.paused = false;
+    this.resetClockObservation(initialSongMs);
 
     this.schedulePlaybackFrom(initialSongMs);
   }
@@ -313,6 +342,7 @@ export class AudioEngine {
     this.startCtxTime = ctx.currentTime - this.pausedAtMs / (1000 * this.playbackRate);
     this.playing = true;
     this.paused = false;
+    this.resetClockObservation(this.pausedAtMs);
     this.schedulePlaybackFrom(this.pausedAtMs);
   }
 
@@ -322,6 +352,8 @@ export class AudioEngine {
     this.pausedAtMs = 0;
     this.playbackRate = 1.0;
     this.lastVideoSeekAtMs = 0;
+    this.usingFallbackClock = false;
+    this.lastObservedCtxTime = -1;
     this.applyChronoFilter(1.0);
     this.stopSourcesOnly();
     if (this.videoElement) {
@@ -339,7 +371,42 @@ export class AudioEngine {
     if (!this.playing || !this.ctx) {
       return this.pausedAtMs;
     }
-    return (this.ctx.currentTime - this.startCtxTime) * 1000 * this.playbackRate;
+
+    const ctxTime = this.ctx.currentTime;
+    const wallMs =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    const ctxSongMs = (ctxTime - this.startCtxTime) * 1000 * this.playbackRate;
+
+    // iOS Simulator 上 AudioContext.currentTime 可能完全不前進；此時改用牆鐘，避免節奏遊戲卡死。
+    if (this.lastObservedCtxTime >= 0 && ctxTime === this.lastObservedCtxTime) {
+      if (!this.usingFallbackClock && wallMs - this.lastObservedWallMs > 280) {
+        this.usingFallbackClock = true;
+        this.fallbackStartWallMs = wallMs;
+        this.fallbackStartSongMs = ctxSongMs;
+      }
+      if (this.usingFallbackClock) {
+        return this.fallbackStartSongMs + (wallMs - this.fallbackStartWallMs) * this.playbackRate;
+      }
+    } else {
+      this.usingFallbackClock = false;
+      this.lastObservedCtxTime = ctxTime;
+      this.lastObservedWallMs = wallMs;
+    }
+
+    return ctxSongMs;
+  }
+
+  private resetClockObservation(songMs: number): void {
+    this.lastObservedCtxTime = this.ctx ? this.ctx.currentTime : -1;
+    this.lastObservedWallMs =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : Date.now();
+    this.usingFallbackClock = false;
+    this.fallbackStartWallMs = this.lastObservedWallMs;
+    this.fallbackStartSongMs = songMs;
   }
 
   public getState(): AudioClockState {
@@ -691,6 +758,14 @@ export class AudioEngine {
     if (this.stateChangeBoundCtx) {
       this.stateChangeBoundCtx.removeEventListener('statechange', this.handleAudioContextStateChange);
       this.stateChangeBoundCtx = null;
+    }
+    if (this.keepAliveOsc) {
+      try {
+        this.keepAliveOsc.stop();
+      } catch {
+        // ignore
+      }
+      this.keepAliveOsc = null;
     }
     if (this.ctx) {
       void this.ctx.close();

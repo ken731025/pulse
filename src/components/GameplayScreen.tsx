@@ -23,6 +23,7 @@ import {
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
 import { YouTubePlayerController, type YouTubePlayerStatus } from '../audio/YouTubeClock';
+import { shouldUseNativeYouTubePlayer } from '../native/pulseYouTube';
 import { CanvasRenderer, type LayoutMetrics, type RenderExtras } from '../engine/CanvasRenderer';
 import {
   ChronoWarpController,
@@ -208,6 +209,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const [portraitMobile, setPortraitMobile] = useState(false);
   const [adActive, setAdActive] = useState(false);
   const [introCountdownSec, setIntroCountdownSec] = useState<number | null>(null);
+  const [audioNeedsTap, setAudioNeedsTap] = useState(false);
+  const audioNeedsTapRef = useRef(false);
+  audioNeedsTapRef.current = audioNeedsTap;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const supportsFullscreen =
     typeof document !== 'undefined' &&
@@ -677,6 +681,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     pausedRef.current = false;
     setPaused(false);
     setClosedResult(null);
+    setAudioNeedsTap(false);
 
     const initResources = async () => {
       try {
@@ -832,9 +837,19 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           const adjustedSongMs = rawSongMs - curSettings.offsetMs - chartOffsetRef.current;
           const activeDurationMs = ytActive ? ytDurationRef.current : chart.durationMs;
 
+          if (
+            !ytActive &&
+            !pausedRef.current &&
+            !sharedAudioEngine.isContextRunning() &&
+            !audioNeedsTapRef.current
+          ) {
+            audioNeedsTapRef.current = true;
+            setAudioNeedsTap(true);
+          }
+
           const clockRunning = ytActive
             ? ytCtrlRef.current!.isPlaying()
-            : !pausedRef.current;
+            : !pausedRef.current && sharedAudioEngine.isContextRunning();
 
           if (!pausedRef.current && clockRunning) {
             if (!ytActive) {
@@ -1717,7 +1732,18 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   };
 
   // YouTube 影片容器僅在廣告 / 需要手動點播 / ready / 暫停時可點，正片遊玩中強制 pointerEvents: 'none' 防誤觸暫停
-  const ytInteractive = adActive || ytNeedsClick || ytStatus === 'ready' || paused;
+  const ytInteractive =
+    adActive ||
+    ytNeedsClick ||
+    ytStatus === 'ready' ||
+    ytStatus === 'loading' ||
+    ytStatus === 'error' ||
+    paused;
+
+  useEffect(() => {
+    if (!shouldUseNativeYouTubePlayer() || !chart.youtubeVideoId) return;
+    ytCtrlRef.current?.syncNativeFrame(ytContainerRef.current, ytInteractive);
+  }, [chart.youtubeVideoId, videoRect, ytInteractive, compactHud, portraitMobile]);
 
   // 打開暫停選單時計算本局即時偏差診斷（至少 5 筆有效命中）
   const liveTimingDiag =
@@ -1881,6 +1907,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               ref={videoRef}
               src={chart.videoUrl}
               playsInline
+              {...{ 'webkit-playsinline': 'true' }}
               muted={Boolean(chart.audioUrl)}
               preload="auto"
               style={{
@@ -1981,6 +2008,38 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       </div>
 
       {/* 若 iOS / 瀏覽器嚴格阻擋自動播放，僅顯示不擋影片與略過按鈕的精簡浮動膠囊（零毛玻璃、支援鍵盤任意鍵直接啟動） */}
+      {audioNeedsTap && !paused && !closedResult && !loadingMsg && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: '42%',
+            display: 'flex',
+            justifyContent: 'center',
+            zIndex: 26,
+            pointerEvents: 'none',
+          }}
+        >
+          <button
+            className="neon-btn neon-btn-primary"
+            style={{
+              padding: '10px 20px',
+              fontSize: 14,
+              pointerEvents: 'auto',
+              boxShadow: '0 8px 28px rgba(244, 63, 94, 0.45)',
+            }}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              sharedAudioEngine.unlockForMobile();
+              setAudioNeedsTap(false);
+            }}
+          >
+            <Play size={16} fill="#fff" /> 點一下開始播放音樂
+          </button>
+        </div>
+      )}
+
       {isYouTube && ytNeedsClick && !adActive && !paused && (
         <div
           style={{
