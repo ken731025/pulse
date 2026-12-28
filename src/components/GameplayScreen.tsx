@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
+import { copyDecodeBuffer, fetchMediaArrayBuffer } from '../audio/localMedia';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
 import { YouTubePlayerController, type YouTubePlayerStatus } from '../audio/YouTubeClock';
 import { shouldUseNativeYouTubePlayer } from '../native/pulseYouTube';
@@ -293,6 +294,21 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       sharedAudioEngine.setPlaybackRate(rate);
     }
   }, [chart.youtubeVideoId]);
+
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !chart.videoUrl) return;
+    videoEl.muted = Boolean(chart.audioUrl);
+    videoEl.playsInline = true;
+    const tryPlay = () => {
+      void videoEl.play().catch(() => {});
+    };
+    videoEl.addEventListener('loadeddata', tryPlay);
+    tryPlay();
+    return () => {
+      videoEl.removeEventListener('loadeddata', tryPlay);
+    };
+  }, [chart.audioUrl, chart.videoUrl]);
 
   // 輔助：觸發或取消時間扭曲技能 (Q / E 或觸控技能鈕)
   const toggleChronoWarp = useCallback(
@@ -782,14 +798,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           setLoadingMsg('正在解碼本機音訊與同步影片...');
           const mediaUrl = chart.audioUrl ?? chart.videoUrl!;
           try {
-            const resp = await fetch(mediaUrl);
-            if (!resp.ok) {
-              throw new Error(`HTTP ${resp.status} while fetching ${mediaUrl}`);
-            }
-            const arr = await resp.arrayBuffer();
-            const decoded = await sharedAudioEngine.ensureContext().decodeAudioData(arr);
+            const arr = await fetchMediaArrayBuffer(mediaUrl);
+            const decoded = await sharedAudioEngine.ensureContext().decodeAudioData(copyDecodeBuffer(arr));
             if (cancelled) return;
             sharedAudioEngine.loadAudioBuffer(decoded, videoRef.current);
+            const videoEl = videoRef.current;
+            if (videoEl) {
+              videoEl.muted = true;
+              videoEl.playsInline = true;
+              void videoEl.play().catch(() => {});
+            }
           } catch (mediaErr) {
             console.error('[PULSE] 音訊載入失敗，改用影片音軌備援:', mediaUrl, mediaErr);
             if (videoRef.current) {
@@ -1910,6 +1928,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               {...{ 'webkit-playsinline': 'true' }}
               muted={Boolean(chart.audioUrl)}
               preload="auto"
+              onLoadedData={(event) => {
+                const videoEl = event.currentTarget;
+                videoEl.muted = Boolean(chart.audioUrl);
+                void videoEl.play().catch(() => {});
+              }}
               style={{
                 width: '100%',
                 height: '100%',

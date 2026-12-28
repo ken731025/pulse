@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
+import { copyDecodeBuffer, fetchMediaArrayBuffer } from '../audio/localMedia';
 import { generateChartFromAudioBuffer } from '../audio/AutoChartGenerator';
 import { renderDemoTrackAudio } from '../audio/SynthDemoTracks';
 import { YouTubePlayerController } from '../audio/YouTubeClock';
@@ -127,9 +128,8 @@ export const ChartEditor: React.FC<ChartEditorProps> = ({
           }
         } else if (initialChart.audioUrl || initialChart.videoUrl) {
           const url = initialChart.audioUrl ?? initialChart.videoUrl!;
-          const resp = await fetch(url);
-          const arr = await resp.arrayBuffer();
-          const buf = await sharedAudioEngine.ensureContext().decodeAudioData(arr);
+          const arr = await fetchMediaArrayBuffer(url);
+          const buf = await sharedAudioEngine.ensureContext().decodeAudioData(copyDecodeBuffer(arr));
           if (!cancelled) {
             audioBufferRef.current = buf;
             sharedAudioEngine.loadAudioBuffer(buf, videoRef.current);

@@ -16,7 +16,8 @@ const config: CapacitorConfig = {
   },
   server: {
     hostname: 'localhost',
-    iosScheme: 'capacitor',
+    // 實機 WKWebView 播本機 mp4 時，https scheme 比 capacitor:// 穩定。
+    iosScheme: 'https',
     allowNavigation: [
       '*.youtube.com',
       '*.youtube-nocookie.com',
