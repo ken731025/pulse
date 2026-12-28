@@ -10,3 +10,12 @@ dist/
 Thumbs.db
 .env
 .env.local
+
+# Capacitor iOS generated / local
+ios/App/App/public/
+ios/App/Pods/
+ios/DerivedData/
+ios/App/build/
+ios/capacitor-cordova-ios-plugins/
+*.xcuserstate
+xcuserdata/

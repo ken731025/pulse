@@ -1,3 +1,9 @@
+import { getYouTubePlayerOrigin } from '../native/iosShell';
+import {
+  NativeYouTubePlayer,
+  shouldUseNativeYouTubePlayer,
+} from '../native/pulseYouTube';
+
 export type YouTubePlayerStatus =
   | 'loading'
   | 'ready'
@@ -103,7 +109,7 @@ export interface YouTubeControllerCallbacks {
  * 讓下落音符 100% 絲滑不卡頓，同時與影片保持 ±65ms 內精準對齊。
  */
 export class YouTubePlayerController {
-  private player: YTPlayerInstance | null = null;
+  private player: YTPlayerInstance | NativeYouTubePlayer | null = null;
   private expectedVideoId = '';
   private expectedDurationSec = 0;
   private status: YouTubePlayerStatus = 'loading';
@@ -142,14 +148,25 @@ export class YouTubePlayerController {
     }
     this.setStatus('loading');
 
-    const YT = await loadYouTubeIframeApi();
-    if (this.destroyed) return;
-
     container.innerHTML = '';
     const mountNode = document.createElement('div');
     mountNode.style.width = '100%';
     mountNode.style.height = '100%';
     container.appendChild(mountNode);
+
+    if (shouldUseNativeYouTubePlayer()) {
+      const native = new NativeYouTubePlayer();
+      this.player = native;
+      await native.mount(container, videoId, startSec, volume01, {
+        onReady: () => this.handlePlayerReady(startSec, autoplay),
+        onStateChange: (ev) => this.handlePlayerStateChange(ev.data),
+        onError: (ev) => this.handlePlayerError(ev.data),
+      });
+      return;
+    }
+
+    const YT = await loadYouTubeIframeApi();
+    if (this.destroyed) return;
 
     this.player = new YT.Player(mountNode, {
       videoId,
@@ -165,96 +182,102 @@ export class YouTubePlayerController {
         playsinline: 1,
         rel: 0,
         start: Math.max(0, Math.floor(startSec)),
-        origin: window.location.origin,
+        origin: getYouTubePlayerOrigin(),
       },
       events: {
-        onReady: (ev) => {
-          if (this.destroyed) return;
-          ev.target.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
-          ev.target.unMute();
-          const dur = ev.target.getDuration();
-          if (dur > 0 && !this.isShortAdDuration(dur)) {
-            this.callbacks.onDuration?.(Math.round(dur * 1000));
+        onReady: () => this.handlePlayerReady(startSec, autoplay),
+        onStateChange: (ev) => this.handlePlayerStateChange(ev.data),
+        onError: (ev) => this.handlePlayerError(ev.data),
+      },
+    });
+  }
+
+  public syncNativeFrame(container: HTMLElement | null, interactive: boolean): void {
+    if (this.player instanceof NativeYouTubePlayer) {
+      this.player.syncFrame(container, interactive);
+    }
+  }
+
+  private handlePlayerReady(startSec: number, autoplay: boolean): void {
+    if (this.destroyed || !this.player) return;
+    this.player.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
+    this.player.unMute();
+    const dur = this.player.getDuration();
+    if (dur > 0 && !this.isShortAdDuration(dur)) {
+      this.callbacks.onDuration?.(Math.round(dur * 1000));
+    }
+    this.setStatus('ready');
+    if (startSec > 0) {
+      this.player.seekTo(startSec, true);
+    }
+    if (autoplay) {
+      this.player.playVideo();
+      this.retryTimer = window.setTimeout(() => {
+        if (this.destroyed || !this.player) return;
+        const rawSt = this.getRawPlayerState();
+        if (rawSt !== 1 && rawSt !== 3) {
+          try {
+            this.player.playVideo();
+          } catch {
+            // ignore
           }
-          this.setStatus('ready');
-          if (startSec > 0) {
-            ev.target.seekTo(startSec, true);
-          }
-          if (autoplay) {
-            ev.target.playVideo();
-            // 若首次有聲自動播放未即時啟動，750ms 後自動補送重試（並於必要時嘗試靜音先行啟動再解除靜音）
-            this.retryTimer = window.setTimeout(() => {
-              if (this.destroyed || !this.player) return;
-              const rawSt = this.getRawPlayerState();
-              if (rawSt !== 1 && rawSt !== 3) {
-                try {
-                  this.player.playVideo();
-                } catch {
-                  // ignore
-                }
-                this.retryTimer = window.setTimeout(() => {
-                  if (this.destroyed || !this.player) return;
-                  const st2 = this.getRawPlayerState();
-                  if (st2 !== 1 && st2 !== 3) {
-                    try {
-                      this.mutedForAutoplay = true;
-                      this.player.mute();
-                      this.player.playVideo();
-                    } catch {
-                      // ignore
-                    }
-                  }
-                }, 650);
-              }
-            }, 750);
-          }
-        },
-        onStateChange: (ev) => {
-          if (this.destroyed) return;
-          const st = ev.data;
-          if (st === 1) {
-            // PLAYING
-            if (this.mutedForAutoplay) {
-              this.mutedForAutoplay = false;
+          this.retryTimer = window.setTimeout(() => {
+            if (this.destroyed || !this.player) return;
+            const st2 = this.getRawPlayerState();
+            if (st2 !== 1 && st2 !== 3) {
               try {
-                ev.target.unMute();
-                ev.target.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
+                this.mutedForAutoplay = true;
+                this.player.mute();
+                this.player.playVideo();
               } catch {
                 // ignore
               }
             }
-            const rawSec = ev.target.getCurrentTime();
-            const dur = ev.target.getDuration();
-            if (dur > 0 && !this.isAdPlaying() && !this.isShortAdDuration(dur)) {
-              this.callbacks.onDuration?.(Math.round(dur * 1000));
-            }
-            this.lastRawYtSec = rawSec;
-            this.anchorSongMs = rawSec * 1000;
-            this.anchorPerfMs = performance.now();
-            this.running = true;
-            this.setStatus('playing');
-          } else if (st === 2) {
-            // PAUSED
-            this.freezeClock();
-            this.setStatus('paused');
-          } else if (st === 3) {
-            // BUFFERING
-            this.freezeClock();
-            this.setStatus('buffering');
-          } else if (st === 0) {
-            // ENDED
-            this.freezeClock();
-            this.setStatus('ended');
-          }
-        },
-        onError: (ev) => {
-          if (this.destroyed) return;
-          this.freezeClock();
-          this.setStatus('error');
-          this.callbacks.onError?.(ev.data);
-        },
-      },
-    });
+          }, 650);
+        }
+      }, 750);
+    }
+  }
+
+  private handlePlayerStateChange(st: number): void {
+    if (this.destroyed || !this.player) return;
+    if (st === 1) {
+      if (this.mutedForAutoplay) {
+        this.mutedForAutoplay = false;
+        try {
+          this.player.unMute();
+          this.player.setVolume(Math.round(Math.max(0, Math.min(1, this.targetVolume01)) * 100));
+        } catch {
+          // ignore
+        }
+      }
+      const rawSec = this.player.getCurrentTime();
+      const dur = this.player.getDuration();
+      if (dur > 0 && !this.isAdPlaying() && !this.isShortAdDuration(dur)) {
+        this.callbacks.onDuration?.(Math.round(dur * 1000));
+      }
+      this.lastRawYtSec = rawSec;
+      this.anchorSongMs = rawSec * 1000;
+      this.anchorPerfMs = performance.now();
+      this.running = true;
+      this.setStatus('playing');
+    } else if (st === 2) {
+      this.freezeClock();
+      this.setStatus('paused');
+    } else if (st === 3) {
+      this.freezeClock();
+      this.setStatus('buffering');
+    } else if (st === 0) {
+      this.freezeClock();
+      this.setStatus('ended');
+    }
+  }
+
+  private handlePlayerError(code: number): void {
+    if (this.destroyed) return;
+    this.freezeClock();
+    this.setStatus('error');
+    this.callbacks.onError?.(code);
   }
 
   public getStatus(): YouTubePlayerStatus {
