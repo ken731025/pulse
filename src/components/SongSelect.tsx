@@ -21,6 +21,7 @@ import {
   Sparkles,
   Swords,
   Upload,
+  Users,
   X,
   Youtube,
 } from 'lucide-react';
@@ -67,6 +68,8 @@ interface SongSelectProps {
   onAddCharts: (newCharts: PulseChart[]) => void;
   onOpenSettings: () => void;
   onOpenOffsetCalibrator?: () => void;
+  onOpenOnline?: () => void;
+  onlineActive?: boolean;
   activeGhost?: GhostChallengePayload | null;
   onAcceptGhost?: (ghost: GhostChallengePayload) => void;
   onDismissGhost?: () => void;
@@ -86,6 +89,8 @@ export const SongSelect: React.FC<SongSelectProps> = ({
   onAddCharts,
   onOpenSettings,
   onOpenOffsetCalibrator,
+  onOpenOnline,
+  onlineActive = false,
   activeGhost,
   onAcceptGhost,
   onDismissGhost,
@@ -351,6 +356,25 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               : ' 延遲校正'}
           </button>
           <AppearanceStudio compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
+          {onOpenOnline && (
+            <button
+              type="button"
+              className="neon-btn online-trigger-compact"
+              style={{
+                padding: '8px 14px',
+                fontSize: 13,
+                color: '#a7f3d0',
+                background: onlineActive
+                  ? 'linear-gradient(115deg, #05966966, #0284c748)'
+                  : 'linear-gradient(115deg, #05966938, #0284c730)',
+                borderColor: onlineActive ? '#34d399' : '#34d39970',
+              }}
+              onClick={onOpenOnline}
+              title="2–8 人即時連線對戰房間"
+            >
+              <Users size={15} /> {onlineActive ? '房間中' : '連線對戰'}
+            </button>
+          )}
           <button
             className="neon-btn song-settings-button"
             style={{ padding: '8px 14px', fontSize: 13 }}

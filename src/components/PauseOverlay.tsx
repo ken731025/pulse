@@ -16,6 +16,7 @@ interface PauseOverlayProps {
   chart: PulseChart;
   settings: PlayerSettings;
   isYouTube: boolean;
+  isOnline?: boolean;
   chartOffsetMs: number;
   trackHeightPx: number;
   liveTimingDiag: LiveTimingDiagLike | null;
@@ -32,6 +33,7 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   chart,
   settings,
   isYouTube,
+  isOnline = false,
   chartOffsetMs,
   trackHeightPx,
   liveTimingDiag,
@@ -445,11 +447,13 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
           <button className="neon-btn neon-btn-primary" onClick={onResume}>
             <Play size={16} /> 繼續遊玩
           </button>
-          <button className="neon-btn" onClick={onRestart}>
-            <RotateCcw size={16} /> 重新開始本曲 (R)
-          </button>
+          {!isOnline && (
+            <button className="neon-btn" onClick={onRestart}>
+              <RotateCcw size={16} /> 重新開始本曲 (R)
+            </button>
+          )}
           <button className="neon-btn neon-btn-ghost" onClick={onExit}>
-            <XCircle size={16} /> 返回選歌大廳
+            <XCircle size={16} /> {isOnline ? '放棄並返回房間' : '返回選歌大廳'}
           </button>
         </div>
       </div>

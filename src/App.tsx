@@ -7,6 +7,12 @@ import { loadYouTubeIframeApi } from './audio/YouTubeClock';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
 import { GameplayScreen } from './components/GameplayScreen';
 import { SongSelect, type MysteryDisplayInfo } from './components/SongSelect';
+import type { OnlineSession } from './online/OnlineSession';
+import { normalizeRoomCode } from './online/OnlineProtocol';
+
+const OnlineLobbyModal = lazy(() =>
+  import('./components/OnlineLobbyModal').then((m) => ({ default: m.OnlineLobbyModal }))
+);
 
 const ChartEditor = lazy(() =>
   import('./components/ChartEditor').then((m) => ({ default: m.ChartEditor }))
@@ -97,6 +103,9 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<PlayerSettings>(() => loadSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [calibratorOpen, setCalibratorOpen] = useState(false);
+  const [onlineOpen, setOnlineOpen] = useState(false);
+  const [onlineRoomCode, setOnlineRoomCode] = useState('');
+  const [onlineSession, setOnlineSession] = useState<OnlineSession | null>(null);
 
   const [activeChart, setActiveChart] = useState<PulseChart | null>(null);
   const [playStartMs, setPlayStartMs] = useState(0);
@@ -191,6 +200,13 @@ export const App: React.FC = () => {
           setSelectedChartId(matched.id);
         }
         setView('select');
+      } else if (hash.startsWith('#room=')) {
+        const code = normalizeRoomCode(hash.slice(6));
+        if (code.length >= 4) {
+          setOnlineRoomCode(code);
+          setOnlineOpen(true);
+          setView('select');
+        }
       } else if (hash.startsWith('#bomb=')) {
         const bomb = await decodeMysteryBomb(hash);
         if (cancelled || !bomb) return;
@@ -226,6 +242,38 @@ export const App: React.FC = () => {
       window.removeEventListener('hashchange', onHashChange);
     };
   }, [handleAddCharts, handleUpdateSettings]);
+
+  // Listen to online room match_start & final standings updates
+  useEffect(() => {
+    if (!onlineSession) return;
+    const unsubStart = onlineSession.onMatchStart((_startAt, room) => {
+      const targetChart =
+        chartsRef.current.find((c) => c.id === room.chartId) ?? chartsRef.current[0];
+      if (!targetChart) return;
+      handleUpdateSettings({
+        ...settingsRef.current,
+        partyMode: 'solo',
+        gaugeMode: room.gaugeMode,
+        autoScratch: false,
+      });
+      setOnlineOpen(false);
+      handleStartPlay(targetChart, 0, false);
+    });
+    const unsubResults = onlineSession.onMatchResults((standings) => {
+      setLastResult((prev) => {
+        if (!prev) return prev;
+        const enriched = standings.map((s) => ({
+          ...s,
+          isSelf: s.playerId === onlineSession.playerId,
+        }));
+        return { ...prev, onlineStandings: enriched };
+      });
+    });
+    return () => {
+      unsubStart();
+      unsubResults();
+    };
+  }, [onlineSession, handleStartPlay, handleUpdateSettings]);
 
   const handleAcceptGhost = useCallback(
     (ghost: GhostChallengePayload) => {
@@ -309,6 +357,8 @@ export const App: React.FC = () => {
           onAddCharts={handleAddCharts}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenOffsetCalibrator={() => setCalibratorOpen(true)}
+          onOpenOnline={() => setOnlineOpen(true)}
+          onlineActive={Boolean(onlineSession?.room)}
           activeGhost={activeGhost}
           onAcceptGhost={handleAcceptGhost}
           onDismissGhost={() => setActiveGhost(null)}
@@ -327,6 +377,7 @@ export const App: React.FC = () => {
           onExit={() => setView(returnToEditor ? 'editor' : 'select')}
           startFromMs={playStartMs}
           activeGhost={activeGhost}
+          onlineSession={onlineSession}
         />
       )}
 
@@ -345,6 +396,15 @@ export const App: React.FC = () => {
               handleUpdateSettings({ ...settings, playerName: name })
             }
             activeGhost={activeGhost}
+            onOnlineRematch={
+              onlineSession?.room
+                ? () => {
+                    onlineSession.requestRematch();
+                    setView('select');
+                    setOnlineOpen(true);
+                  }
+                : undefined
+            }
             onRetry={() => {
               if (activeChart) handleStartPlay(activeChart, 0, false);
             }}
@@ -523,6 +583,21 @@ export const App: React.FC = () => {
             settings={settings}
             onChange={handleUpdateSettings}
             onClose={() => setCalibratorOpen(false)}
+          />
+        )}
+
+        {onlineOpen && (
+          <OnlineLobbyModal
+            charts={charts}
+            settings={settings}
+            activeChart={activeChart ?? charts[0]}
+            session={onlineSession}
+            initialRoomCode={onlineRoomCode}
+            onSessionChange={(next) => {
+              setOnlineSession(next);
+              if (!next) setOnlineRoomCode('');
+            }}
+            onClose={() => setOnlineOpen(false)}
           />
         )}
       </Suspense>

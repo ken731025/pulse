@@ -37,6 +37,7 @@ interface ResultScreenProps {
   onOpenOffsetCalibrator?: () => void;
   onUpdatePlayerName?: (name: string) => void;
   activeGhost?: GhostChallengePayload | null;
+  onOnlineRematch?: () => void;
   onRetry: () => void;
   onBackToSelect: () => void;
 }
@@ -67,6 +68,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   onOpenOffsetCalibrator,
   onUpdatePlayerName,
   activeGhost,
+  onOnlineRematch,
   onRetry,
   onBackToSelect,
 }) => {
@@ -531,8 +533,73 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           </div>
         )}
 
+        {/* 2–8 人即時連線對戰排行榜 */}
+        {result.onlineStandings && result.onlineStandings.length > 0 && (
+          <div
+            style={{
+              marginBottom: 18,
+              padding: '16px 18px',
+              borderRadius: 14,
+              background: 'linear-gradient(135deg, rgba(6,78,59,0.28), rgba(14,116,144,0.22), rgba(15,23,42,0.9))',
+              border: '1.5px solid rgba(52, 211, 153, 0.65)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Users size={24} color="#34d399" />
+              <div>
+                <div className="font-display" style={{ fontSize: 11.5, color: '#6ee7b7', letterSpacing: '0.12em' }}>
+                  ONLINE MULTIPLAYER STANDINGS // {result.onlineStandings.length} PLAYERS
+                </div>
+                <div className="font-display" style={{ fontSize: 20, fontWeight: 900, color: '#fff' }}>
+                  {result.onlineStandings[0].name} 奪得冠軍！
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {result.onlineStandings.map((s) => (
+                <div
+                  key={s.playerId}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '38px 14px minmax(0, 1fr) 92px 68px 58px',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '8px 12px',
+                    borderRadius: 10,
+                    background: s.isSelf ? 'rgba(34,211,238,0.16)' : 'rgba(15,23,42,0.78)',
+                    border: `1px solid ${s.placement === 1 ? '#facc15' : s.isSelf ? '#22d3ee' : 'rgba(148,163,184,0.22)'}`,
+                    fontSize: 13,
+                  }}
+                >
+                  <strong className="font-display" style={{ color: s.placement === 1 ? '#facc15' : '#94a3b8' }}>
+                    #{s.placement}
+                  </strong>
+                  <span style={{ width: 10, height: 10, borderRadius: '50%', background: s.color }} />
+                  <span style={{ fontWeight: 700, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.name}
+                    {s.isSelf ? '（你）' : ''}
+                    {s.isDisconnected ? ' · 離線' : s.failedOut ? ' · K.O.' : ''}
+                  </span>
+                  <span className="font-display" style={{ textAlign: 'right', color: '#f8fafc' }}>
+                    {s.score.toLocaleString()}
+                  </span>
+                  <span style={{ textAlign: 'right', color: '#cbd5e1', fontSize: 12 }}>
+                    {s.accuracy.toFixed(1)}%
+                  </span>
+                  <span className="font-display" style={{ textAlign: 'right', color: s.placement === 1 ? '#facc15' : '#67e8f9', fontSize: 12 }}>
+                    {s.rank}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* #5 2P PK 勝負獎盃橫幅 */}
-        {result.versusResult && (
+        {result.versusResult && !result.onlineStandings && (
           <div
             style={{
               marginBottom: 18,
@@ -1146,9 +1213,15 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
           <button className="neon-btn neon-btn-ghost" onClick={onBackToSelect}>
             <Home size={16} /> 返回選歌大廳
           </button>
-          <button className="neon-btn neon-btn-primary" onClick={onRetry}>
-            <RotateCcw size={16} /> 再挑戰一次 (R)
-          </button>
+          {onOnlineRematch ? (
+            <button className="neon-btn neon-btn-primary" onClick={onOnlineRematch}>
+              <Users size={16} /> 返回房間再戰
+            </button>
+          ) : (
+            <button className="neon-btn neon-btn-primary" onClick={onRetry}>
+              <RotateCcw size={16} /> 再挑戰一次 (R)
+            </button>
+          )}
         </div>
       </div>
     </div>

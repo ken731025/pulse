@@ -53,6 +53,7 @@ import {
   type ArcadeCabinetOverlayHandle,
 } from './ArcadeCabinetOverlay';
 import { PauseOverlay } from './PauseOverlay';
+import type { OnlineSession } from '../online/OnlineSession';
 
 interface GameplayScreenProps {
   chart: PulseChart;
@@ -63,6 +64,7 @@ interface GameplayScreenProps {
   onExit: () => void;
   startFromMs?: number;
   activeGhost?: GhostChallengePayload | null;
+  onlineSession?: OnlineSession | null;
 }
 
 interface HudSnapshot {
@@ -113,7 +115,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   onExit,
   startFromMs = 0,
   activeGhost = null,
+  onlineSession = null,
 }) => {
+  const isOnline = Boolean(onlineSession);
+  const onlineSessionRef = useRef<OnlineSession | null>(onlineSession);
+  onlineSessionRef.current = onlineSession;
+  const onlineSentFailRef = useRef(false);
   const trackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -308,7 +315,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   // 輔助：觸發或取消時間扭曲技能 (Q / E 或觸控技能鈕)
   const toggleChronoWarp = useCallback(
     (mode: ChronoWarpMode) => {
-      if (!settingsRef.current.chronoWarpEnabled || pausedRef.current || finishedRef.current) {
+      if (onlineSessionRef.current || !settingsRef.current.chronoWarpEnabled || pausedRef.current || finishedRef.current) {
         return;
       }
       const now = performance.now();
@@ -366,6 +373,29 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         p2Accuracy: p2.getAccuracy(),
         winner: p1Score > p2Score ? 'P1' : p2Score > p1Score ? 'P2' : 'TIE',
       };
+    }
+    const os = onlineSessionRef.current;
+    if (os) {
+      os.sendFinish({
+        score: base.score,
+        accuracy: base.accuracy,
+        maxCombo: base.maxCombo,
+        rank: base.rank,
+        cleared: base.cleared,
+        failedOut: base.failedOut,
+        failProgress: base.failProgress,
+      });
+      const standings = os.getLiveStandings({
+        score: base.score,
+        accuracy: base.accuracy,
+        combo: base.maxCombo,
+        gauge: base.finalGauge,
+        failedOut: base.failedOut,
+        failProgress: base.failProgress,
+      });
+      if (standings.length > 0) {
+        base.onlineStandings = standings;
+      }
     }
     return base;
   }, []);
@@ -1023,6 +1053,36 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               ? dropCtrlRef.current.getVisualSnapshot(adjustedSongMs, now)
               : null;
 
+          // Online multiplayer: stream throttled 10Hz progress & compute live 2-8 player standings
+          const os = onlineSessionRef.current;
+          let onlineStandingsPayload = null;
+          if (os && clockRunning) {
+            const failJustHappened = engine.failedOut && !onlineSentFailRef.current;
+            if (failJustHappened) onlineSentFailRef.current = true;
+            os.sendProgress(
+              {
+                progress01,
+                score: engine.score,
+                accuracy: engine.getAccuracy(),
+                combo: engine.combo,
+                gauge: engine.gauge,
+                failedOut: engine.failedOut,
+                failProgress: engine.failProgress,
+              },
+              failJustHappened
+            );
+            onlineStandingsPayload = os.getLiveStandings({
+              score: engine.score,
+              accuracy: engine.getAccuracy(),
+              combo: engine.combo,
+              gauge: engine.gauge,
+              failedOut: engine.failedOut,
+              failProgress: engine.failProgress,
+            });
+          } else if (os) {
+            onlineStandingsPayload = os.getLiveStandings();
+          }
+
           // 繪製主軌道 Canvas（直接讀取 ResizeObserver 快取尺寸，零 Reflow）
           const canvas = trackCanvasRef.current;
           if (canvas) {
@@ -1036,9 +1096,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   curSettings.mvBridgeEnabled && !versusActive
                     ? crossOriginsRef.current
                     : undefined,
-                chronoState: curSettings.chronoWarpEnabled ? chronoRef.current.state : 'normal',
+                chronoState: !os && curSettings.chronoWarpEnabled ? chronoRef.current.state : 'normal',
                 chronoEnergy: chronoRef.current.energy,
                 ghostDiff: ghostDiffPayload,
+                onlineStandings: onlineStandingsPayload,
                 versusEngine: engineP2Ref.current,
                 partyMode: activeParty,
                 safeArea: safeAreaRef.current,
@@ -1463,8 +1524,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         return;
       }
 
-      // Quick retry: R when paused, or Shift+R during gameplay (prevents accidental mid-song restarts)
+      // Quick retry: R when paused, or Shift+R during gameplay (disabled during online matches)
       if (
+        !onlineSessionRef.current &&
         e.code === 'KeyR' &&
         !e.repeat &&
         !e.ctrlKey &&
@@ -2571,6 +2633,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
       {/* #8 時間扭曲雙刃劍：手機直向固定於上方狀態列正下方左側安全區（不壓影片下緣讀譜區、不壓下方按鍵） */}
       {settings.chronoWarpEnabled &&
+        !isOnline &&
         arcadeReady &&
         !isTabletop180 &&
         !paused &&
@@ -3213,6 +3276,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           chart={chart}
           settings={settings}
           isYouTube={isYouTube}
+          isOnline={isOnline}
           chartOffsetMs={chartOffsetMs}
           trackHeightPx={layoutMetricsRef.current ? layoutMetricsRef.current.judgeY - layoutMetricsRef.current.trackTop : 540}
           liveTimingDiag={liveTimingDiag}

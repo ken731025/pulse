@@ -9,6 +9,7 @@ import {
 import type { ChronoState } from './ChronoWarpController';
 import { clampSuddenPlusRatio, computeEffectiveApproachMs } from './ChartModifiers';
 import type { PartyMode } from './CoopPartyManager';
+import type { OnlineStanding } from '../online/OnlineProtocol';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { DropHitVisualState } from './DropHitController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
@@ -144,6 +145,7 @@ export interface RenderExtras {
   chronoState?: ChronoState;
   chronoEnergy?: number;
   ghostDiff?: { name: string; diffScore: number } | null;
+  onlineStandings?: OnlineStanding[] | null;
   versusEngine?: GameEngine | null;
   partyMode?: PartyMode;
   safeArea?: SafeAreaInsetsLike;
@@ -1430,6 +1432,11 @@ export class CanvasRenderer {
       this.drawGhostDiffBadge(ctx, layout, settings, extras.ghostDiff, width, height);
     }
 
+    // 11. 2-8 人即時連線排行榜 HUD（零 shadowBlur）
+    if (extras?.onlineStandings && extras.onlineStandings.length > 0) {
+      this.drawOnlineLeaderboard(ctx, layout, settings, extras.onlineStandings, width, height);
+    }
+
     // 交換雙緩衝髒矩形陣列（零配置）
     const tmp = this.prevDirtyRects;
     this.prevDirtyRects = this.curDirtyRects;
@@ -1790,6 +1797,114 @@ export class CanvasRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, bx + badgeW / 2, by + badgeH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  /**
+   * 繪製 2–8 人即時連線排行榜卡片（零 shadowBlur、絕不遮擋掉落音符與判定線）
+   */
+  private drawOnlineLeaderboard(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    settings: PlayerSettings,
+    standings: readonly OnlineStanding[],
+    canvasW: number,
+    canvasH: number
+  ): void {
+    const visible = standings.slice(0, 8);
+    const compact = layout.isPortraitMobile || canvasW < 760;
+    const cardW = compact ? 156 : 194;
+    const rowH = compact ? 18 : 22;
+    const headH = compact ? 18 : 22;
+    const cardH = headH + visible.length * rowH + 6;
+
+    let bx: number;
+    let by: number;
+    if (layout.isPortraitMobile && !settings.hideVideo && layout.videoRect.h >= 72) {
+      bx = layout.videoRect.x + 8;
+      by = layout.videoRect.y + 8;
+    } else if (!settings.hideVideo && !layout.isPortraitMobile && layout.videoRect.w >= cardW + 20) {
+      bx = layout.videoRect.x + layout.videoRect.w - cardW - 10;
+      by = layout.trackTop + 62;
+    } else if (layout.groups.length === 1 && canvasW - (layout.groups[0].x + layout.groups[0].w) >= cardW + 20) {
+      bx = layout.groups[0].x + layout.groups[0].w + 12;
+      by = layout.trackTop + 12;
+    } else {
+      bx = Math.max(8, canvasW - cardW - 8);
+      by = layout.trackTop + 6;
+    }
+
+    this.addDirtyRect(bx - 4, by - 4, cardW + 8, cardH + 8, canvasW, canvasH);
+
+    const selfEntry = standings.find((s) => s.isSelf);
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
+    this.roundRect(ctx, bx, by, cardW, cardH, 9);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.font = `800 ${compact ? 9 : 10}px Orbitron, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#6ee7b7';
+    ctx.fillText(
+      `LIVE ${standings.length}P${selfEntry ? `  #${selfEntry.placement}` : ''}`,
+      bx + 8,
+      by + headH / 2 + 1
+    );
+
+    const barW = compact ? 28 : 36;
+    for (let i = 0; i < visible.length; i++) {
+      const s = visible[i];
+      const ry = by + headH + i * rowH;
+      if (s.isSelf) {
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+        ctx.fillRect(bx + 3, ry + 1, cardW - 6, rowH - 2);
+      }
+
+      ctx.fillStyle = s.placement === 1 ? '#facc15' : s.isSelf ? '#67e8f9' : '#94a3b8';
+      ctx.font = `800 ${compact ? 9 : 10}px Orbitron, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(`#${s.placement}`, bx + 7, ry + rowH / 2);
+
+      // Player color dot
+      ctx.fillStyle = s.isDisconnected ? '#64748b' : s.color;
+      ctx.beginPath();
+      ctx.arc(bx + (compact ? 25 : 29), ry + rowH / 2, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Player name
+      ctx.fillStyle = s.failedOut || s.isDisconnected ? '#64748b' : s.isSelf ? '#ffffff' : '#e2e8f0';
+      ctx.font = `700 ${compact ? 9.5 : 10.5}px "Noto Sans TC", sans-serif`;
+      const shortName = s.name.length > 6 ? `${s.name.slice(0, 6)}…` : s.name;
+      ctx.fillText(shortName, bx + (compact ? 32 : 36), ry + rowH / 2);
+
+      // Score or K.O./OFFLINE tag
+      ctx.textAlign = 'right';
+      ctx.font = `700 ${compact ? 8.5 : 9.5}px Orbitron, sans-serif`;
+      if (s.isDisconnected) {
+        ctx.fillStyle = '#fb7185';
+        ctx.fillText('OFF', bx + cardW - 7 - barW - 4, ry + rowH / 2);
+      } else if (s.failedOut) {
+        ctx.fillStyle = '#fb7185';
+        ctx.fillText('K.O.', bx + cardW - 7 - barW - 4, ry + rowH / 2);
+      } else {
+        ctx.fillStyle = s.isSelf ? '#fef08a' : '#cbd5e1';
+        ctx.fillText(`${Math.round(s.score / 1000)}K`, bx + cardW - 7 - barW - 4, ry + rowH / 2);
+      }
+
+      // Mini gauge bar
+      const gx = bx + cardW - 7 - barW;
+      const gy = ry + rowH / 2 - 2.5;
+      const gPct = Math.max(0, Math.min(1, (s.gauge ?? (s.failedOut ? 0 : 100)) / 100));
+      ctx.fillStyle = 'rgba(51, 65, 85, 0.75)';
+      ctx.fillRect(gx, gy, barW, 5);
+      ctx.fillStyle = s.failedOut ? '#ef4444' : s.color;
+      ctx.fillRect(gx, gy, barW * gPct, 5);
+    }
+
     ctx.restore();
   }
 

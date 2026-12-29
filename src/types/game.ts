@@ -1,5 +1,6 @@
 import type { HarmonicInstrument } from '../audio/HarmonicKeysoundSynth';
 import type { CoopBlameReport, PartyMode } from '../engine/CoopPartyManager';
+import type { OnlineStanding } from '../online/OnlineProtocol';
 import { DEFAULT_NOTE_SKIN, type NoteSkinId } from '../engine/NoteSkins';
 import { DEFAULT_LANE_SKIN, type LaneSkinId } from '../engine/LaneSkins';
 import { DEFAULT_HIT_EFFECT, type HitEffectId, type HitIntensity } from '../engine/HitEffects';
@@ -210,6 +211,7 @@ export interface PlayResult {
   scoreBuckets?: number[];
   coopReport?: CoopBlameReport;
   versusResult?: VersusResult;
+  onlineStandings?: OnlineStanding[];
   activeMods?: ActiveModSummary;
   dropHitSummary?: DropHitSummary;
   playedAt: number;

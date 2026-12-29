@@ -1,0 +1,15 @@
+name = "pulse-online"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[durable_objects]
+bindings = [
+  { name = "PULSE_ROOMS", class_name = "PulseRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PulseRoom"]
+
+[observability]
+enabled = true
