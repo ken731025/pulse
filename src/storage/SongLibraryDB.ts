@@ -2,6 +2,7 @@ import type { StoredCustomChart } from '../types/chart';
 import { clampSuddenPlusRatio } from '../engine/ChartModifiers';
 import { clampOffsetMs } from '../engine/OffsetDiagnostics';
 import { getNoteSkin } from '../engine/NoteSkins';
+import { getHitEffect, getHitIntensity } from '../engine/HitEffects';
 import {
   DEFAULT_SETTINGS,
   type BestRecord,
@@ -130,6 +131,8 @@ export function loadSettings(): PlayerSettings {
       gaugeMode: normalizedGaugeMode,
       trackStyle: normalizedTrackStyle,
       noteSkin: getNoteSkin(parsed.noteSkin).id,
+      hitEffect: getHitEffect(parsed.hitEffect).id,
+      hitIntensity: getHitIntensity(parsed.hitIntensity),
       scratchSide: normalizedScratchSide,
       survivalMissLimit: parsed.survivalMissLimit ?? DEFAULT_SETTINGS.survivalMissLimit,
       playerName:

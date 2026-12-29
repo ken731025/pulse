@@ -35,6 +35,7 @@ import {
   type TrackStyle,
 } from '../types/game';
 import { NoteSkinPicker } from './NoteSkinPicker';
+import { HitEffectPicker } from './HitEffectPicker';
 
 interface SettingsModalProps {
   settings: PlayerSettings;
@@ -147,6 +148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <NoteSkinPicker settings={settings} onChange={onChange} />
+            <HitEffectPicker settings={settings} onChange={onChange} />
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginBottom: 6 }}>

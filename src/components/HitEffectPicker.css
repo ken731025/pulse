@@ -1,0 +1,134 @@
+.effect-trigger-compact.neon-btn {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: #ffe6a6;
+  background: linear-gradient(115deg, #d9770638, #df416424);
+  border-color: #fbbf2466;
+}
+
+.effect-trigger.skin-trigger {
+  background: linear-gradient(120deg, #59341955, #141e35);
+  border-color: #fbbf2466;
+  padding-block: 4px;
+}
+
+.effect-trigger.skin-trigger:hover {
+  border-color: #ffcf69;
+}
+
+.effect-trigger.skin-trigger svg,
+.effect-dialog .skin-header > svg {
+  color: #ffda84;
+}
+
+.effect-trigger canvas,
+.effect-trigger .effect-disabled {
+  width: 52px;
+  height: 39px;
+  margin: 0 auto;
+}
+
+.effect-trigger .effect-disabled {
+  padding: 8px;
+}
+
+.effect-dialog .skin-header .skin-icon {
+  margin-left: 0;
+}
+
+.effect-intensity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.effect-intensity > span {
+  color: #b4c4db;
+  font-weight: 700;
+}
+
+.effect-dialog .skin-tile {
+  overflow: hidden;
+  padding: 7px 4px 8px;
+  gap: 0;
+  min-height: 116px;
+  background-image: radial-gradient(ellipse at 50% 58%, #27365566, #080e1f40 76%);
+}
+
+.effect-dialog .skin-tile canvas {
+  width: 106px;
+  height: 79.5px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.effect-dialog .skin-tile .effect-disabled {
+  height: 79.5px;
+  width: 32px;
+  color: #8096b7;
+}
+
+.effect-dialog .skin-tile.is-selected {
+  background: radial-gradient(ellipse at 50% 55%, #1c3358, #0a2337);
+}
+
+.effect-dialog .skin-preview-bar .skin-action {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 7px 8px;
+}
+
+.effect-dialog .skin-preview-bar .skin-action[aria-pressed="true"] {
+  color: #82ecff;
+  background-color: #134961aa;
+}
+
+.effect-stage {
+  display: flex;
+  container-type: size;
+}
+
+.effect-stage button {
+  flex: 1;
+  position: relative;
+  padding: 0 0 8px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border: 0;
+  color: #f4f9ff;
+  background: transparent;
+  border-right: 1px solid #d7e9ff1a;
+  touch-action: none;
+  font: 700 12px var(--font-display);
+}
+
+.effect-stage button:last-child { border-right: none; }
+.effect-stage button:hover { background: #baddff0a; }
+.effect-stage button:active { background: #8fd6ff20; }
+
+@container (height < 140px) {
+  .effect-stage button { padding-bottom: 2px; font-size: 10px; }
+}
+
+@media (max-width: 670px), (max-height: 480px) {
+  .effect-dialog .skin-tile { min-height: 95px; padding: 6px 4px; }
+  .effect-dialog .skin-tile canvas, .effect-dialog .skin-tile .effect-disabled { height: 61px; }
+  .effect-dialog .skin-preview-bar { padding-block: 4px; }
+  .effect-dialog .skin-header .font-display { display: none; }
+  .effect-dialog .skin-header { gap: 5px; }
+  .effect-intensity { gap: 4px; }
+  .effect-intensity .pill-toggle button { font-size: 12px; padding: 6px 8px; }
+}
+
+@media (max-width: 385px) {
+  .effect-intensity > span { display: none; }
+  .effect-intensity .pill-toggle button { padding-inline: 6px; }
+  .effect-dialog .skin-header { padding-inline: 6px; }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .effect-dialog .skin-preview-bar { font-size: 11px; }
+  .effect-dialog .skin-preview-bar .skin-action { padding: 4px; font-size: 11px; }
+}

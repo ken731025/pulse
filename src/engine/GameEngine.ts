@@ -38,6 +38,7 @@ export const JUDGE_WINDOWS_ARCADE: JudgeWindowConfig = {
 };
 
 export const JUDGE_WINDOWS_MS = JUDGE_WINDOWS_RELAXED;
+const HIT_HISTORY_SIZE = 24;
 
 export type NoteRuntimeState = 'pending' | 'holding' | 'hit' | 'missed';
 
@@ -100,6 +101,16 @@ export class GameEngine {
   private hasNonUnitMultiplier = false;
 
   public lastJudge: JudgeEvent | null = null;
+  // Keep references to successful judgements so chords, releases and AUTO hits
+  // between frames survive even when a later miss replaces lastJudge.
+  private readonly hitHistory: JudgeEvent[] = [];
+  private nextHit = 0;
+
+  public recentHit(offset: number): JudgeEvent | undefined {
+    if (offset < 0 || offset >= this.hitHistory.length) return undefined;
+    return this.hitHistory[(this.nextHit - 1 - offset + HIT_HISTORY_SIZE) % HIT_HISTORY_SIZE];
+  }
+
   /** 最近一次 update() 期間產生的自動判定（漏判 POOR / 長押自然收尾 P-GREAT / 自動轉盤 P-GREAT），每幀復用零 GC */
   public readonly autoJudgeEvents: AutoJudgeEvent[] = [];
   public lanePressed: boolean[];
@@ -480,6 +491,10 @@ export class GameEngine {
       timestampMs: visualNowMs,
       isLongEnd,
     };
+    if (grade === 'P-GREAT' || grade === 'GREAT' || grade === 'GOOD') {
+      this.hitHistory[this.nextHit] = this.lastJudge;
+      this.nextHit = (this.nextHit + 1) % HIT_HISTORY_SIZE;
+    }
   }
 
   public get remainingMisses(): number {

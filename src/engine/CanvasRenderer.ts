@@ -16,6 +16,8 @@ import type { DropHitVisualState } from './DropHitController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
 import { NotePainter } from './NotePainter';
 import { getNoteSkin } from './NoteSkins';
+import { HitEffectPainter } from './HitEffectPainter';
+import { getHitEffect } from './HitEffects';
 
 let cachedCoarsePointer: boolean | null = null;
 let coarsePointerListenerBound = false;
@@ -142,18 +144,6 @@ export interface RenderExtras {
   dropState?: DropHitVisualState | null;
 }
 
-interface HitParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  color: string;
-  size: number;
-  gravityDir: 1 | -1;
-}
-
 export interface LaneGeometry {
   lane: number;
   x: number;
@@ -208,9 +198,7 @@ interface StaticGroupCache {
  */
 export class CanvasRenderer {
   private notes = new NotePainter();
-  private particles: HitParticle[] = [];
-  private lastJudgeId = -1;
-  private lastJudgeIdP2 = -1;
+  private hits = new HitEffectPainter();
   private cachedBorderGradKey = '';
   private cachedBorderGrad: CanvasGradient | null = null;
   private cachedPanelGradKey = '';
@@ -436,35 +424,29 @@ export class CanvasRenderer {
     return caches;
   }
 
-  public spawnHitBurst(
-    laneX: number,
-    laneW: number,
-    judgeY: number,
-    grade: JudgeGrade,
-    flipY = false
+  private drawHits(
+    ctx: CanvasRenderingContext2D, engine: GameEngine, settings: PlayerSettings,
+    lanes: Map<number, LaneGeometry> | LaneGeometry[], judgeY: number, visualNowMs: number,
+    trackHeight: number
   ): void {
-    const colors = JUDGE_COLORS[grade];
-    const count = grade === 'P-GREAT' ? 12 : grade === 'GREAT' ? 8 : 5;
-    const cx = laneX + laneW / 2;
-    const ySign: 1 | -1 = flipY ? -1 : 1;
-    for (let i = 0; i < count; i++) {
-      // 控制粒子上限避免大量連打時拖慢幀率
-      if (this.particles.length >= 64) {
-        this.particles.shift();
+    if (this.hits.effect.id === 'off') return;
+    for (let i = 0; ; i++) {
+      const hit = engine.recentHit(i);
+      if (!hit) break;
+      const age = visualNowMs - hit.timestampMs;
+      // Input timestamps may be a few ms ahead of the rAF time on the same frame.
+      if (age > this.hits.effect.duration + 50) break;
+      const lane = Array.isArray(lanes)
+        ? lanes[this.normalize4KLane(hit.lane, engine.chart.keyMode)]
+        : lanes.get(hit.lane);
+      if (!lane) continue;
+      const x = lane.x + lane.width / 2;
+      const size = this.hits.draw(ctx, x, judgeY, lane.width, age, hit.grade, settings.hitIntensity,
+        Math.min(1.45, trackHeight / 85));
+      if (size && !Array.isArray(lanes)) {
+        this.addDirtyRect(x - size / 2 - 2, judgeY - size * .7 - 2, size + 4, size + 4,
+          this.lastCanvasW, this.lastCanvasH);
       }
-      const angle = -Math.PI * Math.random();
-      const speed = 1.8 + Math.random() * 5.0;
-      this.particles.push({
-        x: cx + (Math.random() - 0.5) * laneW * 0.65,
-        y: judgeY,
-        vx: Math.cos(angle) * speed * (Math.random() > 0.5 ? 1 : -1) * 0.85,
-        vy: (Math.sin(angle) * speed - 1.2) * ySign,
-        life: 0,
-        maxLife: 0.24 + Math.random() * 0.2,
-        color: i % 2 === 0 ? colors.main : colors.glow,
-        size: 3 + Math.random() * 3.5,
-        gravityDir: ySign,
-      });
     }
   }
 
@@ -1025,9 +1007,11 @@ export class CanvasRenderer {
     settings: PlayerSettings,
     songTimeMs: number,
     visualNowMs: number,
-    dtSec: number,
+    _dtSec: number,
     extras?: RenderExtras
   ): LayoutMetrics {
+    const effect = getHitEffect(settings.hitEffect);
+    if (this.hits.effect !== effect) this.hits = new HitEffectPainter(effect);
     const skin = getNoteSkin(settings.noteSkin);
     if (this.notes.skin !== skin) this.notes = new NotePainter(skin);
     const partyMode: PartyMode = extras?.partyMode ?? settings.partyMode ?? 'solo';
@@ -1047,7 +1031,6 @@ export class CanvasRenderer {
         settings,
         songTimeMs,
         visualNowMs,
-        dtSec,
         extras
       );
     }
@@ -1063,7 +1046,6 @@ export class CanvasRenderer {
         settings,
         songTimeMs,
         visualNowMs,
-        dtSec,
         extras
       );
     }
@@ -1119,15 +1101,6 @@ export class CanvasRenderer {
     this.curDirtyRects.length = 0;
 
     const isClassic = layout.resolvedStyle === 'bm98-classic';
-
-    // 偵測新判定事件以觸發火花特效
-    if (engine.lastJudge && engine.lastJudge.timestampMs !== this.lastJudgeId) {
-      this.lastJudgeId = engine.lastJudge.timestampMs;
-      const lg = laneMap.get(engine.lastJudge.lane);
-      if (lg && engine.lastJudge.grade !== 'POOR') {
-        this.spawnHitBurst(lg.x, lg.width, layout.judgeY, engine.lastJudge.grade);
-      }
-    }
 
     const chronoState: ChronoState = extras?.chronoState ?? 'normal';
     const isOverclock = chronoState === 'overclock';
@@ -1280,6 +1253,8 @@ export class CanvasRenderer {
       }
     }
 
+    // Draw below incoming notes so even strong effects cannot cover a fast follow-up.
+    this.drawHits(ctx, engine, settings, laneMap, layout.judgeY, visualNowMs, trackHeight);
     const bridgeNotes: RuntimeNote[] = [];
 
     // 5. 繪製音符（包含長押尾帶與單鍵；完全避免每顆建立 Gradient 與 shadowBlur）
@@ -1464,9 +1439,6 @@ export class CanvasRenderer {
     } else {
       this.drawKeyDeck(ctx, layout, engine, visualNowMs);
     }
-
-    // 7. 更新與繪製命中爆發粒子（同步紀錄粒子包圍盒至髒矩形）
-    this.updateAndDrawParticles(ctx, dtSec, width, height);
 
     // 8. 繪製判定大字、Combo 與 FAST/SLOW 提示
     this.drawJudgeFeedback(ctx, layout, engine, settings, visualNowMs, width, height);
@@ -2084,50 +2056,6 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private updateAndDrawParticles(
-    ctx: CanvasRenderingContext2D,
-    dtSec: number,
-    canvasW?: number,
-    canvasH?: number
-  ): void {
-    if (this.particles.length === 0) return;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    ctx.save();
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life += dtSec;
-      if (p.life >= p.maxLife) {
-        this.particles.splice(i, 1);
-        continue;
-      }
-      p.x += p.vx * (dtSec * 60);
-      p.y += p.vy * (dtSec * 60);
-      p.vy += 0.14 * p.gravityDir * (dtSec * 60);
-
-      const alpha = 1 - p.life / p.maxLife;
-      const sz = p.size * alpha;
-      const px0 = p.x - sz;
-      const py0 = p.y - sz;
-      const ps = sz * 2;
-      if (px0 < minX) minX = px0;
-      if (py0 < minY) minY = py0;
-      if (px0 + ps > maxX) maxX = px0 + ps;
-      if (py0 + ps > maxY) maxY = py0 + ps;
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(px0, py0, ps, ps);
-    }
-    ctx.restore();
-
-    if (canvasW !== undefined && canvasH !== undefined && maxX > minX && maxY > minY) {
-      this.addDirtyRect(minX - 4, minY - 4, maxX - minX + 8, maxY - minY + 8, canvasW, canvasH);
-    }
-  }
-
   /**
    * 繪製「MV 破牆立交橋」金色跨螢幕飛越音符與 4 段霓虹殘影
    */
@@ -2676,7 +2604,6 @@ export class CanvasRenderer {
     settings: PlayerSettings,
     songTimeMs: number,
     visualNowMs: number,
-    dtSec: number,
     extras?: RenderExtras
   ): LayoutMetrics {
     const mobileSettings = settings as MobileCanvasSettings;
@@ -2764,22 +2691,6 @@ export class CanvasRenderer {
       { x: p2X, w: groupW, side: 'right' },
     ];
 
-    // 偵測 P1 / P2 新判定觸發火花
-    if (p1Engine.lastJudge && p1Engine.lastJudge.timestampMs !== this.lastJudgeId) {
-      this.lastJudgeId = p1Engine.lastJudge.timestampMs;
-      const lg = p1Lanes[this.normalize4KLane(p1Engine.lastJudge.lane, p1Engine.chart.keyMode)];
-      if (lg && p1Engine.lastJudge.grade !== 'POOR') {
-        this.spawnHitBurst(lg.x, lg.width, judgeY, p1Engine.lastJudge.grade);
-      }
-    }
-    if (p2Engine.lastJudge && p2Engine.lastJudge.timestampMs !== this.lastJudgeIdP2) {
-      this.lastJudgeIdP2 = p2Engine.lastJudge.timestampMs;
-      const lg = p2Lanes[this.normalize4KLane(p2Engine.lastJudge.lane, p2Engine.chart.keyMode)];
-      if (lg && p2Engine.lastJudge.grade !== 'POOR') {
-        this.spawnHitBurst(lg.x, lg.width, judgeY, p2Engine.lastJudge.grade);
-      }
-    }
-
     const pxPerMs = computePxPerMs(
       trackHeight,
       settings.hiSpeed,
@@ -2852,8 +2763,6 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    this.updateAndDrawParticles(ctx, dtSec);
-
     return {
       lanes: [...p1Lanes, ...p2Lanes],
       judgeY,
@@ -2883,7 +2792,6 @@ export class CanvasRenderer {
     settings: PlayerSettings,
     songTimeMs: number,
     visualNowMs: number,
-    dtSec: number,
     extras?: RenderExtras
   ): LayoutMetrics {
     const mobileSettings = settings as MobileCanvasSettings;
@@ -2944,24 +2852,6 @@ export class CanvasRenderer {
       w: actualW,
       side: 'left',
     };
-
-    // 偵測 P1 / P2 判定觸發火花（P2 座標映回螢幕上半場並反轉粒子重力方向）
-    if (p1Engine.lastJudge && p1Engine.lastJudge.timestampMs !== this.lastJudgeId) {
-      this.lastJudgeId = p1Engine.lastJudge.timestampMs;
-      const lg = lanes[this.normalize4KLane(p1Engine.lastJudge.lane, p1Engine.chart.keyMode)];
-      if (lg && p1Engine.lastJudge.grade !== 'POOR') {
-        this.spawnHitBurst(lg.x, lg.width, judgeY, p1Engine.lastJudge.grade, false);
-      }
-    }
-    if (p2Engine.lastJudge && p2Engine.lastJudge.timestampMs !== this.lastJudgeIdP2) {
-      this.lastJudgeIdP2 = p2Engine.lastJudge.timestampMs;
-      const lg = lanes[this.normalize4KLane(p2Engine.lastJudge.lane, p2Engine.chart.keyMode)];
-      if (lg && p2Engine.lastJudge.grade !== 'POOR') {
-        const screenX = width - (lg.x + lg.width);
-        const screenJudgeY = height - judgeY;
-        this.spawnHitBurst(screenX, lg.width, screenJudgeY, p2Engine.lastJudge.grade, true);
-      }
-    }
 
     // 半屏高度依有效軌道高度正規化視讀時間（關閉 normalizeHiSpeed 才回退舊的 0.2 * hiSpeed）
     const pxPerMs = computePxPerMs(
@@ -3049,8 +2939,6 @@ export class CanvasRenderer {
       ctx.strokeRect(videoRect.x, videoRect.y, videoRect.w, videoRect.h);
     }
     ctx.restore();
-
-    this.updateAndDrawParticles(ctx, dtSec);
 
     return {
       lanes,
@@ -3185,6 +3073,9 @@ export class CanvasRenderer {
     ctx.fillRect(grp.x + 1, judgeY - 2.5, grp.w - 2, 5);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(grp.x + 2, judgeY - 1, grp.w - 4, 2);
+
+    // Stay inside the player's transform so tabletop P2 rotates with the keyboard.
+    this.drawHits(ctx, engine, settings, lanes, judgeY, visualNowMs, trackHeight);
 
     // 5. 音符繪製（二分搜尋定位可見視窗 + 裁切至該玩家軌道）
     ctx.save();

@@ -376,12 +376,18 @@ select {
   gap: 20px;
 }
 
-@media (min-width: 861px) and (max-width: 1260px) {
+@media (min-width: 861px) and (max-width: 1360px) {
   .song-select-brand-sub { display: none; }
+}
+
+@media (min-width: 861px) and (max-width: 1070px) {
+  .song-select-actions { gap: 5px; }
+  .song-select-actions .neon-btn { padding: 8px 7px !important; font-size: 12px !important; gap: 5px; }
 }
 
 @media (max-width: 860px) {
   .song-select-header {
+    position: relative;
     padding: 8px 12px;
     padding-top: max(10px, env(safe-area-inset-top));
     padding-left: max(12px, env(safe-area-inset-left));
@@ -396,6 +402,12 @@ select {
   .song-select-actions {
     width: 100%;
     gap: 6px;
+  }
+
+  .song-settings-button {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    right: max(14px, env(safe-area-inset-right));
   }
 
   .song-select-actions .neon-btn {

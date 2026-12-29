@@ -3,6 +3,7 @@ import type { PulseChart } from '../../types/chart';
 import { DEFAULT_SETTINGS } from '../../types/game';
 import { CanvasRenderer, computePxPerMs, resolveTrackStyle } from '../CanvasRenderer';
 import { GameEngine } from '../GameEngine';
+import { HitEffectPainter } from '../HitEffectPainter';
 import { NotePainter } from '../NotePainter';
 
 function createMockCtx() {
@@ -87,6 +88,73 @@ function createSampleChart(keyMode: '4k' | '5k+s'): PulseChart {
     ],
   };
 }
+
+describe('Hit feedback', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('draws both keys of a chord even if the last judgement in the frame is a miss', () => {
+    const chart = createSampleChart('4k');
+    chart.notes = [
+      { id: 'miss', lane: 0, timeMs: 500 },
+      { id: 'a', lane: 1, timeMs: 1000 },
+      { id: 'b', lane: 3, timeMs: 1000 },
+      { id: 'follow-up', lane: 1, timeMs: 1090 },
+    ];
+    const engine = new GameEngine(chart);
+    engine.handleLaneDown(1, 1000, 2000);
+    engine.handleLaneDown(3, 1000, 2000);
+    engine.handleLaneDown(2, 1000, 2000); // Empty lane
+    engine.update(1010, 2010, 1/120);
+    expect(engine.lastJudge?.grade).toBe('POOR');
+    const renderer = new CanvasRenderer();
+    const { ctx, getShadowBlurWrites } = createMockCtx();
+    const hits = vi.spyOn(HitEffectPainter.prototype, 'draw');
+    const heads = vi.spyOn(NotePainter.prototype, 'head');
+    const settings = { ...DEFAULT_SETTINGS, hitEffect: 'arc' as const, hitIntensity: 'strong' as const };
+    const layout = renderer.render(ctx, 1280, 720, engine, settings, 1020, 2020, 1/120);
+    expect(hits).toHaveBeenCalledTimes(2);
+    expect(heads.mock.invocationCallOrder[0]).toBeGreaterThan(hits.mock.invocationCallOrder[1]);
+    for (const index of [1, 3]) {
+      const lane = layout.lanes.find(l => l.lane === index)!;
+      expect(hits.mock.calls.some(([, x, y, , age, grade, level]) =>
+        x === lane.x + lane.width / 2 && y === layout.judgeY && age === 20 &&
+        grade === 'P-GREAT' && level === 'strong')).toBe(true);
+    }
+    expect(getShadowBlurWrites()).toBe(0);
+    hits.mockClear();
+    renderer.render(ctx, 1280, 720, engine, { ...settings, hitEffect: 'off' }, 1030, 2030, 1/120);
+    renderer.render(ctx, 1280, 720, engine, settings, 1700, 2700, 1/120);
+    renderer.render(ctx, 1280, 720, new GameEngine(chart), settings, 0, 2040, 1/120);
+    expect(hits).not.toHaveBeenCalled();
+  });
+
+  it('includes automatic scratches and both ends of holds without repeating them', () => {
+    const chart = createSampleChart('5k+s');
+    chart.notes[0].endTimeMs = 1400;
+    chart.notes[1].endTimeMs = 1900;
+    const engine = new GameEngine(chart, 'practice-nofail', 15, 'relaxed', true);
+    engine.update(1000, 1000, 1/120);
+    engine.update(1401, 1401, 1/120);
+    engine.handleLaneDown(1, 1500, 1500);
+    engine.handleLaneUp(1, 1900, 1900);
+    engine.update(1910, 1910, 1/120);
+    expect([0, 1, 2, 3].map(i => [engine.recentHit(i)?.lane, engine.recentHit(i)?.isLongEnd]))
+      .toEqual([[1, true], [1, false], [0, true], [0, false]]);
+    expect(engine.recentHit(4)).toBeUndefined();
+  });
+
+  it.each(['versus-split', 'tabletop-180'] as const)('draws each player’s own hits in %s', partyMode => {
+    const first = new GameEngine(createSampleChart('4k'));
+    const second = new GameEngine(createSampleChart('4k'));
+    first.handleLaneDown(0, 1000, 1000);
+    second.handleLaneDown(0, 1005, 1005);
+    const hits = vi.spyOn(HitEffectPainter.prototype, 'draw');
+    new CanvasRenderer().render(createMockCtx().ctx, 1280, 720, first,
+      { ...DEFAULT_SETTINGS, hitEffect: 'sakura', partyMode }, 1010, 1010, 1/120,
+      { versusEngine: second });
+    expect(hits.mock.calls.map(c => c[4])).toEqual([10, 5]);
+  });
+});
 
 describe('Falling note skins', () => {
   afterEach(() => vi.restoreAllMocks());
