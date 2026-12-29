@@ -83,6 +83,7 @@ export interface PlayerSettings {
   survivalMissLimit: number; // SURVIVAL 模式容許失誤次數 (5 / 10 / 15 / 20)
   showFastSlow: boolean;
   showTimingBar: boolean;   // 判定線附近即時 FAST/SLOW 誤差條
+  showOnlineOpponentView: boolean; // 2人連線對戰時是否顯示對手即時畫面（預設關閉）
   keyBindings: KeyBindings;
   playerName: string;
   partyMode: PartyMode;
@@ -145,6 +146,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   survivalMissLimit: 15,
   showFastSlow: true,
   showTimingBar: true,
+  showOnlineOpponentView: false,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
   playerName: 'PLAYER',
   partyMode: 'solo',

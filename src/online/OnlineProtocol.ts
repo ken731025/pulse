@@ -1,5 +1,5 @@
 import type { KeyMode } from '../types/chart';
-import type { ClearRank, GaugeMode } from '../types/game';
+import type { ClearRank, GaugeMode, JudgeGrade } from '../types/game';
 
 export const MAX_ROOM_PLAYERS = 8;
 export const MIN_ROOM_PLAYERS = 2;
@@ -32,6 +32,16 @@ export interface OnlinePlayerInfo {
   pingMs: number;
 }
 
+export interface OnlineLaneEvent {
+  playerId: string;
+  lane: number;
+  pressed: boolean;
+  songMs: number;
+  noteId?: string;
+  grade?: JudgeGrade;
+  isLongEnd?: boolean;
+}
+
 export interface OnlineProgressSnapshot {
   playerId: string;
   progress01: number;
@@ -41,6 +51,7 @@ export interface OnlineProgressSnapshot {
   gauge: number;
   failedOut: boolean;
   failProgress?: number;
+  pressedMask?: number;
   updatedAtMs: number;
 }
 
@@ -85,7 +96,8 @@ export type ClientMessage =
   | { type: 'select_chart'; chartId: string; chartTitle: string; keyMode: KeyMode }
   | { type: 'update_rules'; gaugeMode: GaugeMode }
   | { type: 'ping'; clientTimeMs: number }
-  | { type: 'progress'; progress01: number; score: number; accuracy: number; combo: number; gauge: number; failedOut: boolean; failProgress?: number }
+  | { type: 'progress'; progress01: number; score: number; accuracy: number; combo: number; gauge: number; failedOut: boolean; failProgress?: number; pressedMask?: number }
+  | { type: 'lane_event'; lane: number; pressed: boolean; songMs: number; noteId?: string; grade?: JudgeGrade; isLongEnd?: boolean }
   | { type: 'finish'; score: number; accuracy: number; maxCombo: number; rank: ClearRank; cleared: boolean; failedOut: boolean; failProgress?: number }
   | { type: 'rematch' }
   | { type: 'kick'; targetId: string }
@@ -98,12 +110,14 @@ export type ServerMessage =
   | { type: 'pong'; clientTimeMs: number; serverTimeMs: number }
   | { type: 'match_start'; startAtServerMs: number; room: OnlineRoomState }
   | { type: 'player_progress'; data: OnlineProgressSnapshot }
+  | { type: 'opponent_event'; data: OnlineLaneEvent }
   | { type: 'player_finish'; data: OnlineFinishSummary }
   | { type: 'match_results'; standings: OnlineStanding[] }
   | { type: 'error'; code: string; message: string }
   | { type: 'kicked'; message: string };
 
 const CLEAR_RANKS = new Set<ClearRank>(['AAA', 'AA', 'A', 'B', 'C', 'D', 'F']);
+const JUDGE_GRADES = new Set<JudgeGrade>(['P-GREAT', 'GREAT', 'GOOD', 'BAD', 'POOR']);
 const GAUGE_MODES = new Set<GaugeMode>(['practice-nofail', 'bm98-normal', 'survival', 'ex-hard']);
 const KEY_MODES = new Set<KeyMode>(['5k+s', '4k']);
 const ROOM_PHASES = new Set<RoomPhase>(['lobby', 'countdown', 'playing', 'finished']);
@@ -184,6 +198,20 @@ export function validateClientMessage(raw: unknown): ClientMessage | null {
           typeof o.failProgress === 'number' && Number.isFinite(o.failProgress)
             ? clampNum(o.failProgress, 0, 100, 0)
             : undefined,
+        pressedMask:
+          typeof o.pressedMask === 'number' && Number.isFinite(o.pressedMask)
+            ? Math.round(clampNum(o.pressedMask, 0, 63, 0))
+            : undefined,
+      };
+    case 'lane_event':
+      return {
+        type: 'lane_event',
+        lane: Math.round(clampNum(o.lane, 0, 5, 0)),
+        pressed: Boolean(o.pressed),
+        songMs: Math.round(clampNum(o.songMs, -10_000, 3_600_000, 0)),
+        noteId: typeof o.noteId === 'string' && o.noteId.length > 0 ? o.noteId.slice(0, 64) : undefined,
+        grade: JUDGE_GRADES.has(o.grade as JudgeGrade) ? (o.grade as JudgeGrade) : undefined,
+        isLongEnd: typeof o.isLongEnd === 'boolean' ? o.isLongEnd : undefined,
       };
     case 'finish': {
       const rank = CLEAR_RANKS.has(o.rank as ClearRank) ? (o.rank as ClearRank) : 'F';
@@ -264,7 +292,27 @@ export function validateServerMessage(raw: unknown): ServerMessage | null {
             typeof d.failProgress === 'number' && Number.isFinite(d.failProgress)
               ? clampNum(d.failProgress, 0, 100, 0)
               : undefined,
+          pressedMask:
+            typeof d.pressedMask === 'number' && Number.isFinite(d.pressedMask)
+              ? Math.round(clampNum(d.pressedMask, 0, 63, 0))
+              : undefined,
           updatedAtMs: clampNum(d.updatedAtMs, 0, Number.MAX_SAFE_INTEGER, Date.now()),
+        },
+      };
+    }
+    case 'opponent_event': {
+      const d = o.data as Record<string, unknown> | undefined;
+      if (!d || typeof d.playerId !== 'string') return null;
+      return {
+        type: 'opponent_event',
+        data: {
+          playerId: d.playerId,
+          lane: Math.round(clampNum(d.lane, 0, 5, 0)),
+          pressed: Boolean(d.pressed),
+          songMs: Math.round(clampNum(d.songMs, -10_000, 3_600_000, 0)),
+          noteId: typeof d.noteId === 'string' && d.noteId.length > 0 ? d.noteId.slice(0, 64) : undefined,
+          grade: JUDGE_GRADES.has(d.grade as JudgeGrade) ? (d.grade as JudgeGrade) : undefined,
+          isLongEnd: typeof d.isLongEnd === 'boolean' ? d.isLongEnd : undefined,
         },
       };
     }

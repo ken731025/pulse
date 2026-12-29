@@ -140,6 +140,10 @@ export function loadSettings(): PlayerSettings {
         typeof parsed.showTimingBar === 'boolean'
           ? parsed.showTimingBar
           : DEFAULT_SETTINGS.showTimingBar,
+      showOnlineOpponentView:
+        typeof parsed.showOnlineOpponentView === 'boolean'
+          ? parsed.showOnlineOpponentView
+          : DEFAULT_SETTINGS.showOnlineOpponentView,
       hitEffect: getHitEffect(parsed.hitEffect).id,
       hitIntensity: getHitIntensity(parsed.hitIntensity),
       scratchSide: normalizedScratchSide,

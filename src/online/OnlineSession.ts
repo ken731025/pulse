@@ -4,6 +4,8 @@ import {
   rankStandings,
   type ClientMessage,
   type OnlineFinishSummary,
+  type OnlineLaneEvent,
+  type OnlinePlayerInfo,
   type OnlineProgressSnapshot,
   type OnlineRoomState,
   type OnlineStanding,
@@ -11,7 +13,7 @@ import {
 } from './OnlineProtocol';
 import type { OnlineTransport, TransportStatus } from './OnlineTransport';
 import type { KeyMode } from '../types/chart';
-import type { ClearRank, GaugeMode } from '../types/game';
+import type { ClearRank, GaugeMode, JudgeGrade } from '../types/game';
 
 export interface OnlineSessionSnapshot {
   status: TransportStatus;
@@ -46,6 +48,8 @@ export class OnlineSession {
   private listeners = new Set<(snap: OnlineSessionSnapshot) => void>();
   private matchStartListeners = new Set<(startAtServerMs: number, room: OnlineRoomState) => void>();
   private resultsListeners = new Set<(standings: OnlineStanding[]) => void>();
+  private opponentEventListeners = new Set<(ev: OnlineLaneEvent) => void>();
+  private progressListeners = new Set<(snap: OnlineProgressSnapshot) => void>();
   private unsubs: (() => void)[] = [];
   private readonly now: () => number;
 
@@ -100,6 +104,38 @@ export class OnlineSession {
   public onMatchResults(cb: (standings: OnlineStanding[]) => void): () => void {
     this.resultsListeners.add(cb);
     return () => this.resultsListeners.delete(cb);
+  }
+
+  public onOpponentEvent(cb: (ev: OnlineLaneEvent) => void): () => void {
+    this.opponentEventListeners.add(cb);
+    return () => this.opponentEventListeners.delete(cb);
+  }
+
+  public onOpponentProgress(cb: (snap: OnlineProgressSnapshot) => void): () => void {
+    this.progressListeners.add(cb);
+    return () => this.progressListeners.delete(cb);
+  }
+
+  public isTwoPlayerMatch(): boolean {
+    return Boolean(this.room && this.room.players.length === 2);
+  }
+
+  public getOpponentInfo(): OnlinePlayerInfo | null {
+    if (!this.isTwoPlayerMatch() || !this.room) return null;
+    return this.room.players.find((p) => p.id !== this.playerId) ?? null;
+  }
+
+  /** Strictly sends live lane events only in 2-player online matches. */
+  public sendLaneEvent(ev: {
+    lane: number;
+    pressed: boolean;
+    songMs: number;
+    noteId?: string;
+    grade?: JudgeGrade;
+    isLongEnd?: boolean;
+  }): void {
+    if (!this.isTwoPlayerMatch()) return;
+    this.transport.send({ type: 'lane_event', ...ev });
   }
 
   private emit(): void {
@@ -200,6 +236,7 @@ export class OnlineSession {
       gauge: snapshot.gauge,
       failedOut: snapshot.failedOut,
       failProgress: snapshot.failProgress,
+      pressedMask: snapshot.pressedMask,
     };
     this.transport.send(msg);
   }
@@ -331,6 +368,10 @@ export class OnlineSession {
         }
         this.progressMap.set(msg.data.playerId, msg.data);
         this.receivedAtMap.set(msg.data.playerId, this.now());
+        for (const cb of this.progressListeners) cb(msg.data);
+        break;
+      case 'opponent_event':
+        for (const cb of this.opponentEventListeners) cb(msg.data);
         break;
       case 'player_finish':
         this.finishMap.set(msg.data.playerId, msg.data);

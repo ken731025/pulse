@@ -17,6 +17,7 @@ interface PauseOverlayProps {
   settings: PlayerSettings;
   isYouTube: boolean;
   isOnline?: boolean;
+  isOnlineTwoPlayer?: boolean;
   chartOffsetMs: number;
   trackHeightPx: number;
   liveTimingDiag: LiveTimingDiagLike | null;
@@ -34,6 +35,7 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
   settings,
   isYouTube,
   isOnline = false,
+  isOnlineTwoPlayer = false,
   chartOffsetMs,
   trackHeightPx,
   liveTimingDiag,
@@ -100,6 +102,37 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
             {settings.hideVideo ? '已隱藏' : '顯示中'}
           </button>
         </div>
+
+        {isOnlineTwoPlayer && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '6px 10px',
+              borderRadius: 10,
+              background: 'rgba(6, 78, 59, 0.25)',
+              border: '1px solid rgba(52, 211, 153, 0.4)',
+            }}
+          >
+            <span style={{ fontSize: 12, color: '#d1fae5', display: 'flex', alignItems: 'center', gap: 6 }}>
+              {settings.showOnlineOpponentView ? <Eye size={14} color="#34d399" /> : <EyeOff size={14} color="#94a3b8" />}
+              對手即時畫面（原版清晰模式）
+            </span>
+            <button
+              className={`neon-btn ${settings.showOnlineOpponentView ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+              style={{ padding: '4px 12px', fontSize: 11 }}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  showOnlineOpponentView: !settings.showOnlineOpponentView,
+                })
+              }
+            >
+              {settings.showOnlineOpponentView ? '顯示中' : '已隱藏'}
+            </button>
+          </div>
+        )}
 
         <div
           style={{

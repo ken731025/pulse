@@ -55,6 +55,7 @@ interface Props {
   session: OnlineSession | null;
   initialRoomCode?: string;
   onSessionChange: (session: OnlineSession | null) => void;
+  onUpdateSettings?: (next: PlayerSettings) => void;
   onClose: () => void;
 }
 
@@ -72,6 +73,7 @@ export const OnlineLobbyModal: React.FC<Props> = ({
   session,
   initialRoomCode = '',
   onSessionChange,
+  onUpdateSettings,
   onClose,
 }) => {
   const sharedCharts = useMemo(() => charts.filter(isShareableChart), [charts]);
@@ -411,6 +413,21 @@ export const OnlineLobbyModal: React.FC<Props> = ({
               <button type="button" className="neon-btn neon-btn-ghost" onClick={handleLeave}>
                 <LogOut size={15} /> 離開房間
               </button>
+              {room.players.length === 2 && onUpdateSettings && (
+                <button
+                  type="button"
+                  className={`neon-btn ${settings.showOnlineOpponentView ? '' : 'neon-btn-ghost'}`}
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      showOnlineOpponentView: !settings.showOnlineOpponentView,
+                    })
+                  }
+                >
+                  {settings.showOnlineOpponentView ? '對手畫面：開' : '對手畫面：關'}
+                </button>
+              )}
               <div style={{ fontSize: 12, color: '#94a3b8' }}>
                 {connectedCount < MIN_ROOM_PLAYERS
                   ? `至少需要 ${MIN_ROOM_PLAYERS} 人才能開始（目前 ${connectedCount} 人）`

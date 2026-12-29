@@ -10,6 +10,8 @@ import type { ChronoState } from './ChronoWarpController';
 import { clampSuddenPlusRatio, computeEffectiveApproachMs } from './ChartModifiers';
 import type { PartyMode } from './CoopPartyManager';
 import type { OnlineStanding } from '../online/OnlineProtocol';
+import type { OpponentMirror } from '../online/OpponentMirror';
+import { drawOpponentArcadePanel } from './OpponentPreviewRenderer';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { DropHitVisualState } from './DropHitController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
@@ -146,6 +148,8 @@ export interface RenderExtras {
   chronoEnergy?: number;
   ghostDiff?: { name: string; diffScore: number } | null;
   onlineStandings?: OnlineStanding[] | null;
+  opponentMirror?: OpponentMirror | null;
+  showOnlineOpponentView?: boolean;
   versusEngine?: GameEngine | null;
   partyMode?: PartyMode;
   safeArea?: SafeAreaInsetsLike;
@@ -1052,12 +1056,18 @@ export class CanvasRenderer {
     }
 
     const mobileSettings = settings as MobileCanvasSettings;
+    const isOnlineDuelView = Boolean(
+      extras?.opponentMirror &&
+        extras?.showOnlineOpponentView &&
+        width >= 680
+    );
+    const effectiveLayoutMode: LayoutMode = isOnlineDuelView ? 'classic-left' : settings.layoutMode;
     const { layout, laneMap } = this.getCachedLayout(
       width,
       height,
-      settings.layoutMode,
+      effectiveLayoutMode,
       engine.chart.keyMode,
-      settings.hideVideo,
+      isOnlineDuelView ? false : settings.hideVideo,
       settings.laneWidthScale,
       settings.trackStyle,
       settings.scratchSide,
@@ -1432,8 +1442,42 @@ export class CanvasRenderer {
       this.drawGhostDiffBadge(ctx, layout, settings, extras.ghostDiff, width, height);
     }
 
-    // 11. 2-8 人即時連線排行榜 HUD（零 shadowBlur）
-    if (extras?.onlineStandings && extras.onlineStandings.length > 0) {
+    // 11. 2P 即時對手畫面（僅 2 人連線對戰且玩家手動開啟時繪製；原版清晰模式，零 shadowBlur）
+    const showOppView = Boolean(extras?.opponentMirror && extras?.showOnlineOpponentView);
+    if (showOppView && extras?.opponentMirror) {
+      const oppRect = layout.isPortraitMobile
+        ? {
+            x: settings.hideVideo ? Math.max(8, width - 104) : Math.max(8, layout.videoRect.x + layout.videoRect.w - 102),
+            y: settings.hideVideo ? layout.trackTop + 8 : layout.videoRect.y + 8,
+            w: 94,
+            h: Math.min(158, Math.max(106, (settings.hideVideo ? 154 : layout.videoRect.h - 16))),
+            compact: true,
+          }
+        : (() => {
+            const p1Right = layout.groups[0] ? layout.groups[0].x + layout.groups[0].w : 260;
+            const availRight = Math.max(150, width - p1Right - 40);
+            const oppW = Math.max(150, Math.min(272, Math.round(layout.groups[0]?.w ?? 240), availRight));
+            return {
+              x: width - Math.max(12, Math.round(width * 0.018)) - oppW,
+              y: layout.trackTop,
+              w: oppW,
+              h: trackHeight + layout.keyDeckHeight,
+              compact: false,
+            };
+          })();
+      this.addDirtyRect(oppRect.x - 4, oppRect.y - 4, oppRect.w + 8, oppRect.h + 8, width, height);
+      drawOpponentArcadePanel(
+        ctx,
+        extras.opponentMirror,
+        oppRect,
+        songTimeMs,
+        visualNowMs,
+        settings.hiSpeed,
+        mobileSettings.normalizeHiSpeed !== false,
+        settings.scratchSide
+      );
+    } else if (extras?.onlineStandings && extras.onlineStandings.length > 0) {
+      // 3-8 人房，或 2 人房關閉對手畫面時：顯示精簡即時排行榜卡片
       this.drawOnlineLeaderboard(ctx, layout, settings, extras.onlineStandings, width, height);
     }
 

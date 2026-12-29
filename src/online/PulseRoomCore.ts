@@ -291,10 +291,31 @@ export class PulseRoomCore {
           gauge: msg.gauge,
           failedOut: msg.failedOut,
           failProgress: msg.failProgress,
+          pressedMask: msg.pressedMask,
           updatedAtMs: this.now(),
         };
         member.latestProgress = snapshot;
         this.broadcast({ type: 'player_progress', data: snapshot }, socket);
+        break;
+      }
+      case 'lane_event': {
+        // Strictly relay live lane events only in 2-player matches (zero extra bandwidth for 3-8P rooms).
+        if (this.phase === 'lobby' || this.members.size !== 2) return;
+        this.broadcast(
+          {
+            type: 'opponent_event',
+            data: {
+              playerId,
+              lane: msg.lane,
+              pressed: msg.pressed,
+              songMs: msg.songMs,
+              noteId: msg.noteId,
+              grade: msg.grade,
+              isLongEnd: msg.isLongEnd,
+            },
+          },
+          socket
+        );
         break;
       }
       case 'finish': {

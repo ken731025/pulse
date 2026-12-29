@@ -597,6 +597,7 @@ export const App: React.FC = () => {
               setOnlineSession(next);
               if (!next) setOnlineRoomCode('');
             }}
+            onUpdateSettings={handleUpdateSettings}
             onClose={() => setOnlineOpen(false)}
           />
         )}

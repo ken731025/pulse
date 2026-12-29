@@ -54,6 +54,7 @@ import {
 } from './ArcadeCabinetOverlay';
 import { PauseOverlay } from './PauseOverlay';
 import type { OnlineSession } from '../online/OnlineSession';
+import { buildPressedMask, OpponentMirror } from '../online/OpponentMirror';
 
 interface GameplayScreenProps {
   chart: PulseChart;
@@ -118,8 +119,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   onlineSession = null,
 }) => {
   const isOnline = Boolean(onlineSession);
+  const isOnlineTwoPlayer = Boolean(onlineSession?.isTwoPlayerMatch());
   const onlineSessionRef = useRef<OnlineSession | null>(onlineSession);
   onlineSessionRef.current = onlineSession;
+  const opponentMirrorRef = useRef<OpponentMirror | null>(null);
   const onlineSentFailRef = useRef(false);
   const trackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgaCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -400,6 +403,31 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     return base;
   }, []);
 
+  // Strictly create & subscribe OpponentMirror ONLY in 2-player online matches
+  useEffect(() => {
+    if (!onlineSession || !onlineSession.isTwoPlayerMatch()) {
+      opponentMirrorRef.current = null;
+      return;
+    }
+    const opp = onlineSession.getOpponentInfo();
+    const mirror = new OpponentMirror(chart, opp?.name ?? 'OPPONENT', opp?.color ?? '#fb7185');
+    opponentMirrorRef.current = mirror;
+    const unsubEv = onlineSession.onOpponentEvent((ev) => {
+      if (ev.playerId !== onlineSession.playerId) {
+        mirror.applyLaneEvent(ev, performance.now());
+      }
+    });
+    const unsubProg = onlineSession.onOpponentProgress((snap) => {
+      if (snap.playerId !== onlineSession.playerId) {
+        mirror.applyProgress(snap);
+      }
+    });
+    return () => {
+      unsubEv();
+      unsubProg();
+      opponentMirrorRef.current = null;
+    };
+  }, [onlineSession, chart]);
   // 投幣啟動 1998 CRT 機台
   const handleInsertCoin = useCallback(() => {
     sharedAudioEngine.unlockForMobile();
@@ -1068,9 +1096,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 gauge: engine.gauge,
                 failedOut: engine.failedOut,
                 failProgress: engine.failProgress,
+                pressedMask: buildPressedMask(engine.lanePressed),
               },
               failJustHappened
             );
+            const mirror = opponentMirrorRef.current;
+            if (mirror && os.isTwoPlayerMatch()) {
+              const opp = os.getOpponentInfo();
+              mirror.disconnected = Boolean(opp && !opp.connected);
+            }
             onlineStandingsPayload = os.getLiveStandings({
               score: engine.score,
               accuracy: engine.getAccuracy(),
@@ -1100,6 +1134,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 chronoEnergy: chronoRef.current.energy,
                 ghostDiff: ghostDiffPayload,
                 onlineStandings: onlineStandingsPayload,
+                opponentMirror: isOnlineTwoPlayer ? opponentMirrorRef.current : null,
+                showOnlineOpponentView: isOnlineTwoPlayer && Boolean(curSettings.showOnlineOpponentView),
                 versusEngine: engineP2Ref.current,
                 partyMode: activeParty,
                 safeArea: safeAreaRef.current,
@@ -1374,6 +1410,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           : sharedAudioEngine.getCurrentTimeMs();
       const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
       const outcome = targetEngine.handleLaneDown(lane, songMs, now);
+      if (onlineSessionRef.current?.isTwoPlayerMatch()) {
+        onlineSessionRef.current.sendLaneEvent({
+          lane,
+          pressed: true,
+          songMs,
+          noteId: outcome.noteId,
+          grade: outcome.judged?.grade,
+          isLongEnd: outcome.judged?.isLongEnd,
+        });
+      }
       const isScratchLane = targetEngine.chart.keyMode === '5k+s' && lane === 0;
       const hapticsOn = settingsRef.current.hapticsEnabled;
 
@@ -1449,6 +1495,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           : sharedAudioEngine.getCurrentTimeMs();
       const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
       const judged = targetEngine.handleLaneUp(lane, songMs, now);
+      if (onlineSessionRef.current?.isTwoPlayerMatch()) {
+        onlineSessionRef.current.sendLaneEvent({
+          lane,
+          pressed: false,
+          songMs,
+          grade: judged?.grade,
+          isLongEnd: judged?.isLongEnd,
+        });
+      }
       if (judged && (judged.grade === 'BAD' || judged.grade === 'POOR')) {
         triggerHaptic('miss', settingsRef.current.hapticsEnabled);
       }
@@ -2618,7 +2673,30 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             </div>
           )}
 
-          <div style={{ textAlign: 'right' }}>
+          <div style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: 8 }}>
+            {isOnlineTwoPlayer && (
+              <button
+                type="button"
+                className={`neon-btn ${settings.showOnlineOpponentView ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                style={{
+                  padding: compactHud ? '4px 7px' : '5px 10px',
+                  fontSize: compactHud ? 10.5 : 11.5,
+                  whiteSpace: 'nowrap',
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUpdateSettings({
+                    ...settings,
+                    showOnlineOpponentView: !settings.showOnlineOpponentView,
+                  });
+                }}
+                title="切換是否顯示對手即時對戰畫面（僅 2 人對戰提供）"
+                aria-label={settings.showOnlineOpponentView ? '隱藏對手畫面' : '顯示對手畫面'}
+              >
+                {settings.showOnlineOpponentView ? <Eye size={12} /> : <EyeOff size={12} />}
+                {compactHud ? null : settings.showOnlineOpponentView ? ' 隱藏對手' : ' 顯示對手'}
+              </button>
+            )}
             <div
               ref={scoreTextRef}
               className="font-display"
@@ -3277,6 +3355,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           settings={settings}
           isYouTube={isYouTube}
           isOnline={isOnline}
+          isOnlineTwoPlayer={isOnlineTwoPlayer}
           chartOffsetMs={chartOffsetMs}
           trackHeightPx={layoutMetricsRef.current ? layoutMetricsRef.current.judgeY - layoutMetricsRef.current.trackTop : 540}
           liveTimingDiag={liveTimingDiag}
