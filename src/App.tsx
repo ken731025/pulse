@@ -109,6 +109,7 @@ export const App: React.FC = () => {
 
   const [activeChart, setActiveChart] = useState<PulseChart | null>(null);
   const [playStartMs, setPlayStartMs] = useState(0);
+  const [onlineStartAtServerMs, setOnlineStartAtServerMs] = useState<number | null>(null);
   const [lastResult, setLastResult] = useState<PlayResult | null>(null);
   const [returnToEditor, setReturnToEditor] = useState(false);
 
@@ -169,19 +170,23 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleStartPlay = useCallback((chart: PulseChart, startMs = 0, fromEditor = false) => {
-    // 若開啟盲盒曲目，按下 START 瞬間即揭曉真身
-    setMysteryInfo((prev) =>
-      prev && prev.chartId === chart.id && !prev.revealed
-        ? { ...prev, revealed: true }
-        : prev
-    );
-    setPendingBombModal(null);
-    setActiveChart(chart);
-    setPlayStartMs(startMs);
-    setReturnToEditor(fromEditor);
-    setView('play');
-  }, []);
+  const handleStartPlay = useCallback(
+    (chart: PulseChart, startMs = 0, fromEditor = false, onlineStartAt: number | null = null) => {
+      // 若開啟盲盒曲目，按下 START 瞬間即揭曉真身
+      setMysteryInfo((prev) =>
+        prev && prev.chartId === chart.id && !prev.revealed
+          ? { ...prev, revealed: true }
+          : prev
+      );
+      setPendingBombModal(null);
+      setActiveChart(chart);
+      setPlayStartMs(startMs);
+      setOnlineStartAtServerMs(onlineStartAt);
+      setReturnToEditor(fromEditor);
+      setView('play');
+    },
+    []
+  );
 
   // 頁面啟動與 hashchange 時自動解析 #vs= 幽靈戰書與 #bomb= 毒譜盲盒
   useEffect(() => {
@@ -246,7 +251,7 @@ export const App: React.FC = () => {
   // Listen to online room match_start & final standings updates
   useEffect(() => {
     if (!onlineSession) return;
-    const unsubStart = onlineSession.onMatchStart((_startAt, room) => {
+    const unsubStart = onlineSession.onMatchStart((startAt, room) => {
       const targetChart =
         chartsRef.current.find((c) => c.id === room.chartId) ?? chartsRef.current[0];
       if (!targetChart) return;
@@ -257,7 +262,7 @@ export const App: React.FC = () => {
         autoScratch: false,
       });
       setOnlineOpen(false);
-      handleStartPlay(targetChart, 0, false);
+      handleStartPlay(targetChart, 0, false, startAt);
     });
     const unsubResults = onlineSession.onMatchResults((standings) => {
       setLastResult((prev) => {
@@ -378,6 +383,7 @@ export const App: React.FC = () => {
           startFromMs={playStartMs}
           activeGhost={activeGhost}
           onlineSession={onlineSession}
+          startAtServerMs={onlineSession ? onlineStartAtServerMs : null}
         />
       )}
 

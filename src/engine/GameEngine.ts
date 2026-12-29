@@ -61,6 +61,7 @@ export interface AutoJudgeEvent {
   keysoundId?: string;
   noteId?: string;
   isDropHit?: boolean;
+  isLongEnd?: boolean;
 }
 
 export class GameEngine {
@@ -101,6 +102,7 @@ export class GameEngine {
   private hasNonUnitMultiplier = false;
 
   public lastJudge: JudgeEvent | null = null;
+  public lastJudgedNoteId: string | undefined = undefined;
   // Keep references to successful judgements so chords, releases and AUTO hits
   // between frames survive even when a later miss replaces lastJudge.
   private readonly hitHistory: JudgeEvent[] = [];
@@ -205,6 +207,7 @@ export class GameEngine {
 
   public handleLaneDown(lane: number, songTimeMs: number, visualNowMs: number): LanePressOutcome {
     if (lane < 0 || lane >= this.lanePressed.length) return {};
+    this.lastJudgedNoteId = undefined;
     this.lanePressed[lane] = true;
     this.laneFlashTime[lane] = visualNowMs;
 
@@ -272,6 +275,7 @@ export class GameEngine {
       this.applyJudge(grade, lane, deltaMs, visualNowMs, false);
     }
 
+    this.lastJudgedNoteId = target.id;
     return {
       judged: this.lastJudge ?? undefined,
       keysoundId: target.keysoundId ?? nearestKeysound,
@@ -282,6 +286,7 @@ export class GameEngine {
 
   public handleLaneUp(lane: number, songTimeMs: number, visualNowMs: number): JudgeEvent | null {
     if (lane < 0 || lane >= this.lanePressed.length) return null;
+    this.lastJudgedNoteId = undefined;
     if (this.autoScratch && this.chart.keyMode === '5k+s' && lane === 0) {
       this.lanePressed[0] = false;
       return null;
@@ -299,11 +304,13 @@ export class GameEngine {
         const grade: JudgeGrade =
           absDelta <= this.windows.GREAT ? 'P-GREAT' : 'GREAT';
         this.applyJudge(grade, lane, deltaMs, visualNowMs, true);
+        this.lastJudgedNoteId = note.id;
         return this.lastJudge;
       } else if (deltaMs < -this.windows.GOOD) {
         // 太早鬆開長押
         note.state = 'missed';
         this.applyJudge('BAD', lane, deltaMs, visualNowMs, true);
+        this.lastJudgedNoteId = note.id;
         return this.lastJudge;
       }
     }
@@ -374,14 +381,14 @@ export class GameEngine {
           this.autoJudgeEvents.push(
             this.trackDropEvents
               ? { lane: note.lane, grade: 'POOR', noteId: note.id, isDropHit: note.isDropHit }
-              : { lane: note.lane, grade: 'POOR' }
+              : { lane: note.lane, grade: 'POOR', noteId: note.id }
           );
           if (note.endTimeMs && note.endTimeMs > note.timeMs) {
             this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, true);
             this.autoJudgeEvents.push(
               this.trackDropEvents
-                ? { lane: note.lane, grade: 'POOR', noteId: note.id, isDropHit: note.isDropHit }
-                : { lane: note.lane, grade: 'POOR' }
+                ? { lane: note.lane, grade: 'POOR', noteId: note.id, isDropHit: note.isDropHit, isLongEnd: true }
+                : { lane: note.lane, grade: 'POOR', noteId: note.id, isLongEnd: true }
             );
           }
         }
@@ -397,6 +404,8 @@ export class GameEngine {
           this.autoJudgeEvents.push({
             lane: note.lane,
             grade: 'P-GREAT',
+            noteId: note.id,
+            isLongEnd: true,
             isAutoScratch: this.autoScratch && note.lane === 0 ? true : undefined,
           });
         }

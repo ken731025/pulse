@@ -45,6 +45,7 @@ export interface OnlineLaneEvent {
 export interface OnlineProgressSnapshot {
   playerId: string;
   progress01: number;
+  songMs?: number;
   score: number;
   accuracy: number;
   combo: number;
@@ -96,7 +97,7 @@ export type ClientMessage =
   | { type: 'select_chart'; chartId: string; chartTitle: string; keyMode: KeyMode }
   | { type: 'update_rules'; gaugeMode: GaugeMode }
   | { type: 'ping'; clientTimeMs: number }
-  | { type: 'progress'; progress01: number; score: number; accuracy: number; combo: number; gauge: number; failedOut: boolean; failProgress?: number; pressedMask?: number }
+  | { type: 'progress'; progress01: number; songMs?: number; score: number; accuracy: number; combo: number; gauge: number; failedOut: boolean; failProgress?: number; pressedMask?: number }
   | { type: 'lane_event'; lane: number; pressed: boolean; songMs: number; noteId?: string; grade?: JudgeGrade; isLongEnd?: boolean }
   | { type: 'finish'; score: number; accuracy: number; maxCombo: number; rank: ClearRank; cleared: boolean; failedOut: boolean; failProgress?: number }
   | { type: 'rematch' }
@@ -189,6 +190,10 @@ export function validateClientMessage(raw: unknown): ClientMessage | null {
       return {
         type: 'progress',
         progress01: clampNum(o.progress01, 0, 1, 0),
+        songMs:
+          typeof o.songMs === 'number' && Number.isFinite(o.songMs)
+            ? Math.round(clampNum(o.songMs, -10_000, 3_600_000, 0))
+            : undefined,
         score: Math.round(clampNum(o.score, 0, 1_000_000, 0)),
         accuracy: Math.round(clampNum(o.accuracy, 0, 100, 0) * 100) / 100,
         combo: Math.round(clampNum(o.combo, 0, 100_000, 0)),
@@ -283,6 +288,10 @@ export function validateServerMessage(raw: unknown): ServerMessage | null {
         data: {
           playerId: d.playerId,
           progress01: clampNum(d.progress01, 0, 1, 0),
+          songMs:
+            typeof d.songMs === 'number' && Number.isFinite(d.songMs)
+              ? Math.round(clampNum(d.songMs, -10_000, 3_600_000, 0))
+              : undefined,
           score: Math.round(clampNum(d.score, 0, 1_000_000, 0)),
           accuracy: clampNum(d.accuracy, 0, 100, 0),
           combo: Math.round(clampNum(d.combo, 0, 100_000, 0)),

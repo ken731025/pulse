@@ -1466,11 +1466,12 @@ export class CanvasRenderer {
             };
           })();
       this.addDirtyRect(oppRect.x - 4, oppRect.y - 4, oppRect.w + 8, oppRect.h + 8, width, height);
+      const opponentSongMs = extras.opponentMirror.getRenderSongMs(songTimeMs);
       drawOpponentArcadePanel(
         ctx,
         extras.opponentMirror,
         oppRect,
-        songTimeMs,
+        opponentSongMs,
         visualNowMs,
         settings.hiSpeed,
         mobileSettings.normalizeHiSpeed !== false,

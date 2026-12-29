@@ -66,6 +66,7 @@ interface GameplayScreenProps {
   startFromMs?: number;
   activeGhost?: GhostChallengePayload | null;
   onlineSession?: OnlineSession | null;
+  startAtServerMs?: number | null;
 }
 
 interface HudSnapshot {
@@ -117,6 +118,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   startFromMs = 0,
   activeGhost = null,
   onlineSession = null,
+  startAtServerMs = null,
 }) => {
   const isOnline = Boolean(onlineSession);
   const isOnlineTwoPlayer = Boolean(onlineSession?.isTwoPlayerMatch());
@@ -124,6 +126,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   onlineSessionRef.current = onlineSession;
   const opponentMirrorRef = useRef<OpponentMirror | null>(null);
   const onlineSentFailRef = useRef(false);
+  const origLaneByNoteIdRef = useRef<Map<string, number>>(new Map());
+  const reverseLaneMapRef = useRef<Map<number, number>>(new Map());
   const trackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -414,12 +418,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     opponentMirrorRef.current = mirror;
     const unsubEv = onlineSession.onOpponentEvent((ev) => {
       if (ev.playerId !== onlineSession.playerId) {
-        mirror.applyLaneEvent(ev, performance.now());
+        mirror.applyLaneEvent(ev, performance.now(), onlineSession.getOpponentOneWayLatencyMs());
       }
     });
     const unsubProg = onlineSession.onOpponentProgress((snap) => {
       if (snap.playerId !== onlineSession.playerId) {
-        mirror.applyProgress(snap);
+        mirror.applyProgress(snap, onlineSession.getOpponentOneWayLatencyMs());
       }
     });
     return () => {
@@ -706,7 +710,26 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     const activeParty = settingsRef.current.partyMode;
     const versusActive = activeParty === 'versus-split' || activeParty === 'tabletop-180';
     const baseChart = versusActive ? normalizeChartTo4K(chart) : chart;
+    const origLaneMap = new Map<string, number>();
+    for (const n of baseChart.notes) origLaneMap.set(n.id, n.lane);
+    origLaneByNoteIdRef.current = origLaneMap;
+
     const modResult = applyLaneModifier(baseChart, settingsRef.current.laneMod ?? 'off');
+    const reverseLaneMap = new Map<number, number>();
+    if (modResult.laneMod === 'mirror') {
+      if (baseChart.keyMode === '5k+s') {
+        reverseLaneMap.set(0, 0);
+        for (let l = 1; l <= 5; l++) reverseLaneMap.set(6 - l, l);
+      } else {
+        for (let l = 0; l <= 3; l++) reverseLaneMap.set(3 - l, l);
+      }
+    } else if (modResult.laneMod === 'random' && modResult.permutation) {
+      const baseLanes = baseChart.keyMode === '5k+s' ? [1, 2, 3, 4, 5] : [0, 1, 2, 3];
+      for (let i = 0; i < baseLanes.length; i++) {
+        reverseLaneMap.set(modResult.permutation[i], baseLanes[i]);
+      }
+    }
+    reverseLaneMapRef.current = reverseLaneMap;
     const effectiveChart = modResult.chart;
     const autoScratchActive =
       !versusActive &&
@@ -787,6 +810,27 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     setClosedResult(null);
     setAudioNeedsTap(false);
 
+    const awaitOnlineAudioStart = async (leadInMs: number): Promise<number> => {
+      const os = onlineSessionRef.current;
+      if (!os || typeof startAtServerMs !== 'number' || !Number.isFinite(startAtServerMs)) {
+        return startFromMs;
+      }
+      const targetStartServerMs = startAtServerMs - leadInMs;
+      while (!cancelled) {
+        const remainingMs = targetStartServerMs - os.getServerNowMs();
+        if (remainingMs <= 10) break;
+        const secLabel = (remainingMs / 1000).toFixed(1);
+        setLoadingMsg(`正在同步開局（${secLabel}s）...`);
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, Math.min(80, Math.max(8, Math.round(remainingMs))));
+        });
+      }
+      if (cancelled) return startFromMs;
+      const lateMs = Math.max(0, os.getServerNowMs() - targetStartServerMs);
+      // Compensate late loaders so beat 0 still hits at startAtServerMs (capped at leadInMs).
+      return startFromMs + Math.min(leadInMs, Math.round(lateMs));
+    };
+
     const initResources = async () => {
       try {
         sharedAudioEngine.ensureContext();
@@ -855,8 +899,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           });
           if (cancelled) return;
           sharedAudioEngine.loadAudioBuffer(buf, videoRef.current);
+          const syncedStartMs = await awaitOnlineAudioStart(1800);
+          if (cancelled) return;
           setLoadingMsg('');
-          sharedAudioEngine.start(1800, startFromMs, 1.0);
+          sharedAudioEngine.start(1800, syncedStartMs, 1.0);
         } else if (chart.sourceType === 'bms' && chart.bmsAudioFiles) {
           setLoadingMsg(`正在載入 BM98 Keysound 音檔 (0/${chart.bmsAudioFiles.size})...`);
           await sharedAudioEngine.loadBmsSounds(
@@ -882,8 +928,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             }
           }
           if (cancelled) return;
+          const syncedStartMs = await awaitOnlineAudioStart(1800);
+          if (cancelled) return;
           setLoadingMsg('');
-          sharedAudioEngine.start(1800, startFromMs, 1.0);
+          sharedAudioEngine.start(1800, syncedStartMs, 1.0);
         } else if (chart.audioUrl || chart.videoUrl) {
           setLoadingMsg('正在解碼本機音訊與同步影片...');
           const mediaUrl = chart.audioUrl ?? chart.videoUrl!;
@@ -903,8 +951,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             }
           }
           if (cancelled) return;
+          const syncedStartMs = await awaitOnlineAudioStart(1800);
+          if (cancelled) return;
           setLoadingMsg('');
-          sharedAudioEngine.start(1800, startFromMs, 1.0);
+          sharedAudioEngine.start(1800, syncedStartMs, 1.0);
         }
 
         // 啟動高幀率動畫循環（統一使用 rAF timestamp 消除與 performance.now() 的微幅時鐘抖動）
@@ -962,8 +1012,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               sharedAudioEngine.syncVideoElement(videoRef.current);
             }
 
-            // #8 時間扭曲能量消耗與自動還原偵測
-            if (curSettings.chronoWarpEnabled) {
+            // #8 時間扭曲能量消耗與自動還原偵測（連線對戰強制停用，維持 1.0x 公平與同步）
+            if (!onlineSessionRef.current && curSettings.chronoWarpEnabled) {
               const chronoUpd = chronoRef.current.update(dtSec, now);
               if (chronoUpd.changed) {
                 syncChronoRate();
@@ -977,8 +1027,23 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
             // 讀取引擎零配置 autoJudgeEvents（徹底取代每幀 notes.map() 消除 GC 微卡頓）
             if (engine.autoJudgeEvents.length > 0) {
+              const sendAutoEv = onlineSessionRef.current?.isTwoPlayerMatch();
               for (let i = 0; i < engine.autoJudgeEvents.length; i++) {
                 const ev = engine.autoJudgeEvents[i];
+                if (sendAutoEv) {
+                  const mappedLane =
+                    (ev.noteId ? origLaneByNoteIdRef.current.get(ev.noteId) : undefined) ??
+                    reverseLaneMapRef.current.get(ev.lane) ??
+                    ev.lane;
+                  onlineSessionRef.current?.sendLaneEvent({
+                    lane: mappedLane,
+                    pressed: false,
+                    songMs: adjustedSongMs,
+                    noteId: ev.noteId,
+                    grade: ev.grade,
+                    isLongEnd: ev.isLongEnd,
+                  });
+                }
                 coopTrackerRef.current?.recordJudge(ev.lane, ev.grade);
                 chronoRef.current.onJudge(ev.grade);
                 const dropTrigger =
@@ -1090,13 +1155,14 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             os.sendProgress(
               {
                 progress01,
+                songMs: Math.round(adjustedSongMs),
                 score: engine.score,
                 accuracy: engine.getAccuracy(),
                 combo: engine.combo,
                 gauge: engine.gauge,
                 failedOut: engine.failedOut,
                 failProgress: engine.failProgress,
-                pressedMask: buildPressedMask(engine.lanePressed),
+                pressedMask: buildPressedMask(engine.lanePressed, reverseLaneMapRef.current),
               },
               failJustHappened
             );
@@ -1104,6 +1170,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             if (mirror && os.isTwoPlayerMatch()) {
               const opp = os.getOpponentInfo();
               mirror.disconnected = Boolean(opp && !opp.connected);
+              mirror.advance(dtSec, now, adjustedSongMs);
             }
             onlineStandingsPayload = os.getLiveStandings({
               score: engine.score,
@@ -1396,9 +1463,18 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
       bmsBgaUrlsRef.current = [];
     };
-  }, [chart, startFromMs, onComplete, runNonce, arcadeReady, partyMode, buildFinalPlayResult, showGhostBubble, syncChronoRate, clearResumeCountdown]);
+  }, [chart, startFromMs, startAtServerMs, onComplete, runNonce, arcadeReady, partyMode, buildFinalPlayResult, showGhostBubble, syncChronoRate, clearResumeCountdown]);
 
   // 統一的軌道按下 / 放開觸發器（鍵盤、多點觸控與 DJ 搓盤共用，支援 P1/P2）
+  const mapLaneForOpponent = useCallback((lane: number, noteId?: string): number => {
+    if (noteId) {
+      const orig = origLaneByNoteIdRef.current.get(noteId);
+      if (typeof orig === 'number') return orig;
+    }
+    const rev = reverseLaneMapRef.current.get(lane);
+    return typeof rev === 'number' ? rev : lane;
+  }, []);
+
   const triggerLaneDown = useCallback(
     (lane: number, player: 1 | 2 = 1, skipAudio = false) => {
       const targetEngine = player === 2 ? engineP2Ref.current : engineRef.current;
@@ -1412,7 +1488,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       const outcome = targetEngine.handleLaneDown(lane, songMs, now);
       if (onlineSessionRef.current?.isTwoPlayerMatch()) {
         onlineSessionRef.current.sendLaneEvent({
-          lane,
+          lane: mapLaneForOpponent(lane, outcome.noteId),
           pressed: true,
           songMs,
           noteId: outcome.noteId,
@@ -1481,7 +1557,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         }
       }
     },
-    [chart.bpm, chart.dropChordMidi, chart.id, chart.sourceType, chart.youtubeVideoId]
+    [chart.bpm, chart.dropChordMidi, chart.id, chart.sourceType, chart.youtubeVideoId, mapLaneForOpponent]
   );
 
   const triggerLaneUp = useCallback(
@@ -1495,11 +1571,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           : sharedAudioEngine.getCurrentTimeMs();
       const songMs = rawSongMs - settingsRef.current.offsetMs - chartOffsetRef.current;
       const judged = targetEngine.handleLaneUp(lane, songMs, now);
+      const judgedNoteId = targetEngine.lastJudgedNoteId;
       if (onlineSessionRef.current?.isTwoPlayerMatch()) {
         onlineSessionRef.current.sendLaneEvent({
-          lane,
+          lane: mapLaneForOpponent(lane, judgedNoteId),
           pressed: false,
           songMs,
+          noteId: judgedNoteId,
           grade: judged?.grade,
           isLongEnd: judged?.isLongEnd,
         });
@@ -1519,7 +1597,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         }
       }
     },
-    [chart.youtubeVideoId]
+    [chart.youtubeVideoId, mapLaneForOpponent]
   );
 
   // #1 實體感 DJ 雙向搓盤（手機甩機陀螺儀 + 滑鼠滾輪雙向搓盤）

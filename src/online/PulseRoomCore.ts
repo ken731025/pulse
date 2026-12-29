@@ -285,6 +285,7 @@ export class PulseRoomCore {
         const snapshot: OnlineProgressSnapshot = {
           playerId,
           progress01: msg.progress01,
+          songMs: msg.songMs,
           score: msg.score,
           accuracy: msg.accuracy,
           combo: msg.combo,

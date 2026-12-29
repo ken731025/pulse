@@ -199,7 +199,7 @@ describe('GameEngine', () => {
 
     // 漏過 a1 -> 應在 autoJudgeEvents 出現 1 筆 POOR
     engine.update(1300, 1300, 0.016);
-    expect(engine.autoJudgeEvents).toEqual([{ lane: 1, grade: 'POOR' }]);
+    expect(engine.autoJudgeEvents).toEqual([{ lane: 1, grade: 'POOR', noteId: 'a1' }]);
 
     // 下一幀無新自動判定 -> 應已清空
     engine.update(1400, 1400, 0.016);
@@ -208,6 +208,6 @@ describe('GameEngine', () => {
     // 按住 a2 並跑到尾端 -> 應回報 1 筆長押收尾 P-GREAT
     engine.handleLaneDown(2, 2000, 2000);
     engine.update(2650, 2650, 0.016);
-    expect(engine.autoJudgeEvents).toEqual([{ lane: 2, grade: 'P-GREAT' }]);
+    expect(engine.autoJudgeEvents).toEqual([{ lane: 2, grade: 'P-GREAT', noteId: 'a2', isLongEnd: true }]);
   });
 });

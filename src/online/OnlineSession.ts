@@ -125,6 +125,23 @@ export class OnlineSession {
     return this.room.players.find((p) => p.id !== this.playerId) ?? null;
   }
 
+  /** Estimates one-way network latency (ms) to the opponent for clock sync anchoring. */
+  public getOpponentOneWayLatencyMs(): number {
+    const opp = this.getOpponentInfo();
+    const oppPing = opp?.pingMs ?? 0;
+    const selfPing = this.pingMs;
+    if (selfPing > 0 && oppPing > 0) {
+      return Math.max(0, Math.min(250, (selfPing + oppPing) / 4));
+    }
+    if (selfPing > 0) {
+      return Math.max(0, Math.min(250, selfPing / 2));
+    }
+    if (oppPing > 0) {
+      return Math.max(0, Math.min(250, oppPing / 2));
+    }
+    return 40;
+  }
+
   /** Strictly sends live lane events only in 2-player online matches. */
   public sendLaneEvent(ev: {
     lane: number;
@@ -230,6 +247,7 @@ export class OnlineSession {
     const msg: ClientMessage = {
       type: 'progress',
       progress01: snapshot.progress01,
+      songMs: snapshot.songMs,
       score: snapshot.score,
       accuracy: snapshot.accuracy,
       combo: snapshot.combo,
