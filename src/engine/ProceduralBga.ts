@@ -1,3 +1,4 @@
+import type { DropHitVisualState } from './DropHitController';
 import type { ProceduralTheme } from '../types/chart';
 
 /**
@@ -14,8 +15,15 @@ export class ProceduralBga {
     theme: ProceduralTheme,
     songTimeMs: number,
     bpm: number,
-    analyser: AnalyserNode | null
+    analyser: AnalyserNode | null,
+    dropState?: DropHitVisualState | null
   ): void {
+    // DROP HIT 留白一拍（[T-B, T]）：整片背景收束成一道極具張力的細線
+    if (dropState?.enabled && dropState.phase === 'silence' && dropState.activeDrop) {
+      this.drawSilenceHorizon(ctx, width, height, dropState.activeDrop.silenceProgress, dropState.activeDrop.isMax);
+      return;
+    }
+
     let bass = 0.25;
     let mid = 0.2;
 
@@ -35,7 +43,11 @@ export class ProceduralBga {
 
     const beatPos = Math.max(0, songTimeMs) / (60_000 / (bpm || 128));
     const beatPulse = Math.pow(1 - (beatPos % 1), 3);
-    const pulse = Math.max(beatPulse * 0.75, bass);
+    const dropBoost =
+      dropState?.burst && dropState.burst.kind !== 'miss'
+        ? (1 - dropState.burst.progress01) * (dropState.burst.isMax ? 0.9 : 0.6)
+        : 0;
+    const pulse = Math.min(1.4, Math.max(beatPulse * 0.75, bass) + dropBoost);
 
     if (theme === 'neon-rave') {
       this.drawNeonRave(ctx, width, height, beatPos, pulse, mid);
@@ -44,6 +56,84 @@ export class ProceduralBga {
     } else {
       this.drawMidnightGroove(ctx, width, height, beatPos, pulse);
     }
+
+    // 引爆成功瞬間：BGA 放射波＋彩光閃爆
+    if (dropState?.burst && dropState.burst.kind !== 'miss') {
+      this.drawDropBurstOverlay(ctx, width, height, dropState.burst.progress01, dropState.burst.rainbowTrail);
+    }
+  }
+
+  private drawSilenceHorizon(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    silenceProgress: number,
+    isMax: boolean
+  ): void {
+    ctx.fillStyle = '#02040a';
+    ctx.fillRect(0, 0, w, h);
+
+    const cy = h / 2;
+    const thickness = Math.max(1.5, (1 - silenceProgress * 0.72) * 8);
+    const glowH = Math.max(10, (1 - silenceProgress * 0.5) * 42);
+    const accent = isMax ? '250, 204, 21' : '56, 189, 248';
+
+    ctx.fillStyle = `rgba(${accent}, ${(0.18 + silenceProgress * 0.22).toFixed(3)})`;
+    ctx.fillRect(0, cy - glowH / 2, w, glowH);
+    ctx.fillStyle = isMax ? '#fef08a' : '#e0f2fe';
+    ctx.fillRect(0, cy - thickness / 2, w, thickness);
+
+    // 中心收束焦點
+    const coreR = Math.max(4, (1 - silenceProgress) * Math.min(w, h) * 0.14);
+    ctx.strokeStyle = isMax ? '#facc15' : '#38bdf8';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(w / 2, cy, coreR, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  private drawDropBurstOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    progress01: number,
+    rainbowTrail: boolean
+  ): void {
+    const cx = w / 2;
+    const cy = h / 2;
+    const inv = 1 - progress01;
+    if (inv <= 0.01) return;
+
+    // 瞬間閃光
+    if (progress01 < 0.25) {
+      const flashA = (1 - progress01 / 0.25) * (rainbowTrail ? 0.34 : 0.22);
+      ctx.fillStyle = rainbowTrail
+        ? `rgba(254, 240, 138, ${flashA.toFixed(3)})`
+        : `rgba(125, 211, 252, ${flashA.toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 放射波紋
+    const maxR = Math.hypot(w, h) * 0.65;
+    const r1 = progress01 * maxR;
+    ctx.save();
+    ctx.lineWidth = Math.max(2, inv * 12);
+    ctx.strokeStyle = rainbowTrail
+      ? `hsla(${Math.round(progress01 * 320 + 40)}, 95%, 68%, ${(inv * 0.85).toFixed(3)})`
+      : `rgba(56, 189, 248, ${(inv * 0.78).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (rainbowTrail && progress01 > 0.08) {
+      const r2 = Math.max(0, (progress01 - 0.08) * maxR * 0.88);
+      ctx.lineWidth = Math.max(1.5, inv * 7);
+      ctx.strokeStyle = `hsla(${Math.round(progress01 * 320 + 180)}, 95%, 65%, ${(inv * 0.68).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawNeonRave(

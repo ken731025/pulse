@@ -1,4 +1,9 @@
 import { sharedAudioEngine } from './AudioEngine';
+import {
+  getOriginalSynthCharts,
+  isOriginalSynthTrack,
+  renderOriginalTrackAudio,
+} from './OriginalSynthTracks';
 import type {
   ChartNote,
   DifficultyName,
@@ -223,7 +228,7 @@ function buildChartNotes(bp: DemoSongBlueprint, keyMode: KeyMode): ChartNote[] {
 }
 
 export function getBuiltinDemoCharts(): PulseChart[] {
-  const charts: PulseChart[] = [];
+  const charts: PulseChart[] = [...getOriginalSynthCharts()];
   for (const bp of DEMO_BLUEPRINTS) {
     const durationMs = Math.round((60_000 / bp.bpm) * 4 * bp.measures) + 1500;
     for (const keyMode of ['5k+s', '4k'] as KeyMode[]) {
@@ -260,7 +265,13 @@ const audioBufferCache = new Map<string, AudioBuffer>();
  * 極速立體聲 PCM 合成器：於 100ms 內直接合成高品質多軌電子樂 AudioBuffer
  * 避免 OfflineAudioContext 建立數千節點造成載入延遲，實現「點下去秒開打歌」體驗
  */
-export async function renderDemoTrackAudio(songGroupId: string): Promise<AudioBuffer> {
+export async function renderDemoTrackAudio(
+  songGroupId: string,
+  options?: { muteDropKicks?: boolean }
+): Promise<AudioBuffer> {
+  if (isOriginalSynthTrack(songGroupId)) {
+    return renderOriginalTrackAudio(songGroupId, options?.muteDropKicks ?? true);
+  }
   const cached = audioBufferCache.get(songGroupId);
   if (cached) return cached;
 

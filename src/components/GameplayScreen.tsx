@@ -42,6 +42,7 @@ import {
   mapTabletopTouch,
 } from '../engine/CoopPartyManager';
 import { assignCrossBridgeOrigins } from '../engine/CrossNotePlanner';
+import { DropHitController } from '../engine/DropHitController';
 import { GameEngine } from '../engine/GameEngine';
 import { analyzeTimingDeltas } from '../engine/OffsetDiagnostics';
 import { ProceduralBga } from '../engine/ProceduralBga';
@@ -129,6 +130,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     autoScratch: Boolean(settings.autoScratch) && chart.keyMode === '5k+s',
   });
   const coopTrackerRef = useRef<CoopTracker | null>(null);
+  const dropCtrlRef = useRef<DropHitController | null>(null);
   const crossOriginsRef = useRef<Map<string, number> | undefined>(undefined);
   const chronoRef = useRef<ChronoWarpController>(new ChronoWarpController());
   const rendererRef = useRef<CanvasRenderer>(new CanvasRenderer());
@@ -342,6 +344,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       suddenPlusRatio: curSudden,
       autoScratch: p1Engine.autoScratch,
     };
+    if (dropCtrlRef.current?.enabled) {
+      base.dropHitSummary = dropCtrlRef.current.buildSummary();
+    }
     if (settingsRef.current.partyMode === 'coop-2p' && coopTrackerRef.current) {
       base.coopReport = coopTrackerRef.current.buildBlameReport(
         p1Engine.failedOut,
@@ -688,6 +693,17 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         ? new CoopTracker(effectiveChart.keyMode, settingsRef.current.scratchSide)
         : null;
 
+    // 「一拍炸場｜DROP HIT」控制器（MVP 開放新曲單人 4K / 5K+S；跟隨 Mod 變換後的實際軌道走）
+    const dropHitEnabled =
+      activeParty === 'solo' && Boolean(effectiveChart.dropBars && effectiveChart.dropBars.length > 0);
+    dropCtrlRef.current = new DropHitController(
+      effectiveChart.notes,
+      effectiveChart.bpm,
+      effectiveChart.dropBars,
+      dropHitEnabled,
+      effectiveChart.dropTutorialHint
+    );
+
     // #7 MV 破牆立交橋跨軌音符規劃
     crossOriginsRef.current = versusActive
       ? undefined
@@ -778,7 +794,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           }
         } else if (chart.sourceType === 'builtin') {
           setLoadingMsg('正在合成高音質電子樂音軌...');
-          const buf = await renderDemoTrackAudio(chart.songGroupId ?? 'demo-neon-pulse-98');
+          const buf = await renderDemoTrackAudio(chart.songGroupId ?? 'demo-neon-pulse-98', {
+            muteDropKicks: dropHitEnabled,
+          });
           if (cancelled) return;
           sharedAudioEngine.loadAudioBuffer(buf, videoRef.current);
           setLoadingMsg('');
@@ -907,7 +925,21 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 const ev = engine.autoJudgeEvents[i];
                 coopTrackerRef.current?.recordJudge(ev.lane, ev.grade);
                 chronoRef.current.onJudge(ev.grade);
-                if (ev.isAutoScratch) {
+                const dropTrigger =
+                  dropCtrlRef.current?.onNoteJudged(
+                    ev.noteId,
+                    ev.grade,
+                    adjustedSongMs,
+                    now,
+                    Boolean(ev.isAutoScratch)
+                  ) ?? null;
+
+                if (dropTrigger) {
+                  sharedAudioEngine.playDropImpact(dropTrigger.kind, chart.dropChordMidi);
+                  if (dropTrigger.kind === 'miss') {
+                    triggerHaptic('miss', curSettings.hapticsEnabled);
+                  }
+                } else if (ev.isAutoScratch) {
                   if (curSettings.harmonicInstrument !== 'off' && chart.sourceType !== 'bms') {
                     sharedAudioEngine.playHarmonicNote({
                       instrument: curSettings.harmonicInstrument,
@@ -988,6 +1020,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             prevGhostDiffRef.current = diffScore;
           }
 
+          const dropVisual =
+            dropCtrlRef.current?.enabled
+              ? dropCtrlRef.current.getVisualSnapshot(adjustedSongMs, now)
+              : null;
+
           // 繪製主軌道 Canvas（直接讀取 ResizeObserver 快取尺寸，零 Reflow）
           const canvas = trackCanvasRef.current;
           if (canvas) {
@@ -1007,6 +1044,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 versusEngine: engineP2Ref.current,
                 partyMode: activeParty,
                 safeArea: safeAreaRef.current,
+                dropState: dropVisual,
               };
               const metrics = rendererRef.current.render(
                 ctx,
@@ -1075,7 +1113,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   chart.proceduralTheme ?? 'neon-rave',
                   adjustedSongMs,
                   chart.bpm,
-                  sharedAudioEngine.getAnalyser()
+                  sharedAudioEngine.getAnalyser(),
+                  dropVisual
                 );
               }
             }
@@ -1290,10 +1329,23 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         triggerHaptic('scratch', hapticsOn);
       }
 
-      // 記錄 2P 協力、時間扭曲充能與 CRT VHS 失誤雜訊
+      // 記錄 2P 協力、時間扭曲充能、DROP HIT 引爆與 CRT VHS 失誤雜訊
+      let handledByDropImpact = false;
       if (player === 1 && outcome.judged) {
         coopTrackerRef.current?.recordEvent(outcome.judged);
         chronoRef.current.onJudge(outcome.judged.grade);
+        const dropTrigger =
+          dropCtrlRef.current?.onNoteJudged(
+            outcome.noteId,
+            outcome.judged.grade,
+            songMs,
+            now,
+            false
+          ) ?? null;
+        if (dropTrigger) {
+          handledByDropImpact = true;
+          sharedAudioEngine.playDropImpact(dropTrigger.kind, chart.dropChordMidi);
+        }
         if (outcome.judged.grade === 'BAD' || outcome.judged.grade === 'POOR') {
           prevBadPoorCountRef.current =
             targetEngine.counts.BAD + targetEngine.counts.POOR;
@@ -1303,7 +1355,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         }
       }
 
-      if (!skipAudio) {
+      if (!skipAudio && !handledByDropImpact) {
         const curSettings = settingsRef.current;
         if (curSettings.harmonicInstrument !== 'off' && chart.sourceType !== 'bms') {
           sharedAudioEngine.playHarmonicNote({
@@ -1324,7 +1376,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         }
       }
     },
-    [chart.bpm, chart.id, chart.sourceType, chart.youtubeVideoId]
+    [chart.bpm, chart.dropChordMidi, chart.id, chart.sourceType, chart.youtubeVideoId]
   );
 
   const triggerLaneUp = useCallback(

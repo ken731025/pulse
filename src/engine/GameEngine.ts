@@ -49,6 +49,8 @@ export interface RuntimeNote extends ChartNote {
 export interface LanePressOutcome {
   judged?: JudgeEvent;
   keysoundId?: string;
+  noteId?: string;
+  isDropHit?: boolean;
 }
 
 export interface AutoJudgeEvent {
@@ -56,6 +58,8 @@ export interface AutoJudgeEvent {
   grade: JudgeGrade;
   isAutoScratch?: boolean;
   keysoundId?: string;
+  noteId?: string;
+  isDropHit?: boolean;
 }
 
 export class GameEngine {
@@ -64,6 +68,7 @@ export class GameEngine {
   public readonly missLimit: number;
   public readonly judgePreset: JudgeTimingPreset;
   public readonly autoScratch: boolean;
+  private readonly trackDropEvents: boolean;
   public readonly windows: JudgeWindowConfig;
   public readonly notes: RuntimeNote[];
 
@@ -121,6 +126,7 @@ export class GameEngine {
     this.missLimit = Math.max(1, Math.round(survivalMissLimit));
     this.judgePreset = judgePreset;
     this.autoScratch = Boolean(autoScratch) && chart.keyMode === '5k+s';
+    this.trackDropEvents = Boolean(chart.dropBars && chart.dropBars.length > 0);
     this.windows = judgePreset === 'arcade' ? JUDGE_WINDOWS_ARCADE : JUDGE_WINDOWS_RELAXED;
     this.notes = chart.notes
       .map((n) => ({ ...n, state: 'pending' as NoteRuntimeState }))
@@ -252,6 +258,8 @@ export class GameEngine {
     return {
       judged: this.lastJudge ?? undefined,
       keysoundId: target.keysoundId ?? nearestKeysound,
+      noteId: target.id,
+      isDropHit: target.isDropHit,
     };
   }
 
@@ -338,16 +346,26 @@ export class GameEngine {
             grade: 'P-GREAT',
             isAutoScratch: true,
             keysoundId: note.keysoundId,
+            noteId: note.id,
+            isDropHit: note.isDropHit,
           });
           continue;
         }
         if (songTimeMs - note.timeMs > this.windows.MISS) {
           note.state = 'missed';
           this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, false);
-          this.autoJudgeEvents.push({ lane: note.lane, grade: 'POOR' });
+          this.autoJudgeEvents.push(
+            this.trackDropEvents
+              ? { lane: note.lane, grade: 'POOR', noteId: note.id, isDropHit: note.isDropHit }
+              : { lane: note.lane, grade: 'POOR' }
+          );
           if (note.endTimeMs && note.endTimeMs > note.timeMs) {
             this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, true);
-            this.autoJudgeEvents.push({ lane: note.lane, grade: 'POOR' });
+            this.autoJudgeEvents.push(
+              this.trackDropEvents
+                ? { lane: note.lane, grade: 'POOR', noteId: note.id, isDropHit: note.isDropHit }
+                : { lane: note.lane, grade: 'POOR' }
+            );
           }
         }
       } else if (note.state === 'holding' && note.endTimeMs) {

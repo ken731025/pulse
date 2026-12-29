@@ -614,6 +614,18 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                               BMS
                             </span>
                           )}
+                          {c.dropBars && c.dropBars.length > 0 && (
+                            <span
+                              className="badge font-display"
+                              style={{
+                                background: 'rgba(250,204,21,0.2)',
+                                color: '#fef08a',
+                                border: '1px solid rgba(250,204,21,0.45)',
+                              }}
+                            >
+                              ⚡ DROP HIT
+                            </span>
+                          )}
                         </div>
                         <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
                           {masked

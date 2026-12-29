@@ -58,6 +58,9 @@ export class AudioEngine {
   // 內建合成打擊音緩衝
   private clickBuffer: AudioBuffer | null = null;
   private scratchBuffer: AudioBuffer | null = null;
+  private dropKickBuffer: AudioBuffer | null = null;
+  private dropSoftThudBuffer: AudioBuffer | null = null;
+  private dropChordBuffers = new Map<string, AudioBuffer>();
 
   // 防止重複綁定 statechange 監聽器
   private stateChangeBoundCtx: AudioContext | null = null;
@@ -567,6 +570,131 @@ export class AudioEngine {
     const ctx = this.ensureContext();
     const dest = this.masterGain ?? ctx.destination;
     sharedHarmonicSynth.playReceiptPrintSound(ctx, dest);
+  }
+
+  /**
+   * 「一拍炸場｜DROP HIT」即時重鼓／柔落地／MAX 高八度和弦音效（快取短 AudioBuffer，零 GC 延遲）
+   */
+  public playDropImpact(
+    kind: 'perfect-max' | 'perfect' | 'hit' | 'miss',
+    chordMidi?: number[]
+  ): void {
+    const ctx = this.ctx ?? this.ensureContext();
+    const dest = this.masterGain ?? ctx.destination;
+    if (!ctx || !dest) return;
+
+    if (kind === 'miss') {
+      if (!this.dropSoftThudBuffer) {
+        this.dropSoftThudBuffer = this.buildDropSoftThudBuffer(ctx);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.dropSoftThudBuffer;
+      src.connect(dest);
+      src.start(0);
+      return;
+    }
+
+    if (!this.dropKickBuffer) {
+      this.dropKickBuffer = this.buildDropKickBuffer(ctx);
+    }
+    const kickSrc = ctx.createBufferSource();
+    kickSrc.buffer = this.dropKickBuffer;
+    kickSrc.connect(dest);
+    kickSrc.start(0);
+
+    if (kind === 'perfect-max') {
+      const midiList = chordMidi && chordMidi.length > 0 ? chordMidi : [77, 81, 84, 88];
+      const key = midiList.join(',');
+      let chordBuf = this.dropChordBuffers.get(key);
+      if (!chordBuf) {
+        chordBuf = this.buildDropMaxChordBuffer(ctx, midiList);
+        this.dropChordBuffers.set(key, chordBuf);
+      }
+      const chordSrc = ctx.createBufferSource();
+      chordSrc.buffer = chordBuf;
+      chordSrc.connect(dest);
+      chordSrc.start(0);
+    }
+  }
+
+  private buildDropKickBuffer(ctx: AudioContext): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const dur = 0.48;
+    const len = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(2, len, sr);
+    const l = buf.getChannelData(0);
+    const r = buf.getChannelData(1);
+
+    let ph = 0;
+    let seed = 4242;
+    const nextNoise = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2 - 1;
+    };
+
+    const dt = 1 / sr;
+    for (let i = 0; i < len; i++) {
+      const t = i * dt;
+      // 重磅下潛低頻大鼓 + 瞬態衝擊 + 寬廣空氣炸裂
+      const freq = 36 + 150 * Math.exp(-t * 32);
+      ph += 2 * Math.PI * freq * dt;
+      const body = Math.sin(ph) * Math.exp(-t * 6.5) * 0.92;
+      const punch = t < 0.012 ? Math.sin(2 * Math.PI * 1200 * t) * (1 - t / 0.012) * 0.35 : 0;
+      const airL = nextNoise() * Math.exp(-t * 18) * 0.24;
+      const airR = nextNoise() * Math.exp(-t * 18) * 0.24;
+      l[i] = Math.tanh((body + punch + airL) * 1.35) * 0.92;
+      r[i] = Math.tanh((body + punch + airR) * 1.35) * 0.92;
+    }
+    return buf;
+  }
+
+  private buildDropSoftThudBuffer(ctx: AudioContext): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const dur = 0.22;
+    const len = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(2, len, sr);
+    const l = buf.getChannelData(0);
+    const r = buf.getChannelData(1);
+    let ph = 0;
+    const dt = 1 / sr;
+    for (let i = 0; i < len; i++) {
+      const t = i * dt;
+      const freq = 48 + 55 * Math.exp(-t * 28);
+      ph += 2 * Math.PI * freq * dt;
+      const v = Math.sin(ph) * Math.exp(-t * 15) * 0.36;
+      l[i] = v;
+      r[i] = v;
+    }
+    return buf;
+  }
+
+  private buildDropMaxChordBuffer(ctx: AudioContext, midiList: number[]): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const dur = 0.95;
+    const len = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(2, len, sr);
+    const l = buf.getChannelData(0);
+    const r = buf.getChannelData(1);
+    const freqs = midiList.map((m) => 440 * Math.pow(2, (m - 69) / 12));
+    const dt = 1 / sr;
+
+    for (let i = 0; i < len; i++) {
+      const t = i * dt;
+      const env = (t < 0.012 ? t / 0.012 : 1) * Math.exp(-t * 3.8);
+      let sumL = 0;
+      let sumR = 0;
+      for (let k = 0; k < freqs.length; k++) {
+        const f = freqs[k];
+        const sL = Math.sin(2 * Math.PI * f * 0.998 * t) + 0.35 * (((t * f * 0.998) % 1) * 2 - 1);
+        const sR = Math.sin(2 * Math.PI * f * 1.002 * t) + 0.35 * (((t * f * 1.002) % 1) * 2 - 1);
+        sumL += sL;
+        sumR += sR;
+      }
+      const norm = 0.24 / Math.max(1, freqs.length);
+      l[i] = Math.tanh(sumL * norm * env) * 0.85;
+      r[i] = Math.tanh(sumR * norm * env) * 0.85;
+    }
+    return buf;
   }
 
   public playMetronomeTick(accent = false): void {

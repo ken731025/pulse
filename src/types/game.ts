@@ -30,6 +30,14 @@ export interface ActiveModSummary {
   lanePermutation?: number[];
 }
 
+export interface DropHitSummary {
+  totalDrops: number;
+  perfectDrops: number;
+  maxPerfectDrops: number;
+  hitDrops: number;
+  autoDrops: number;
+}
+
 export interface SafeAreaInsets {
   top: number;
   right: number;
@@ -188,6 +196,7 @@ export interface PlayResult {
   coopReport?: CoopBlameReport;
   versusResult?: VersusResult;
   activeMods?: ActiveModSummary;
+  dropHitSummary?: DropHitSummary;
   playedAt: number;
 }
 

@@ -14,6 +14,8 @@ export interface ChartNote {
   timeMs: number;
   endTimeMs?: number;
   keysoundId?: string;
+  /** 「一拍炸場｜DROP HIT」副歌引爆音符標記（隨 Mod 軌道重排一併保留） */
+  isDropHit?: boolean;
 }
 
 export interface BpmEvent {
@@ -63,6 +65,12 @@ export interface PulseChart {
   bmsBgaFiles?: Map<string, File>;
   /** 曲包所屬群組 ID（用於將同一首歌的不同模式/難度歸類） */
   songGroupId?: string;
+  /** 「一拍炸場｜DROP HIT」引爆小節編號（從 1 起算，4/4 拍） */
+  dropBars?: number[];
+  /** 首次引爆教學提示文字（例如新手曲顯示「等圓圈合起來再按」） */
+  dropTutorialHint?: string;
+  /** 引爆 MAX 完美時疊加的高八度和弦 MIDI 音高（依曲目調性配置） */
+  dropChordMidi?: number[];
 }
 
 /** 序列化儲存至 IndexedDB 或匯出 .pulse.json 的可儲存版本 */

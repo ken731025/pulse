@@ -348,8 +348,28 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               {result.title}
             </h1>
             <div style={{ color: '#94a3b8', fontSize: 14, marginTop: 2 }}>{result.artist}</div>
-            {(result.activeMods?.lanePermutation || result.activeMods?.autoScratch) && (
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>
+            {(result.activeMods?.lanePermutation ||
+              result.activeMods?.autoScratch ||
+              (result.dropHitSummary && result.dropHitSummary.totalDrops > 0)) && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12, alignItems: 'center' }}>
+                {result.dropHitSummary && result.dropHitSummary.totalDrops > 0 && (
+                  <span
+                    className="badge font-display"
+                    style={{
+                      background: 'rgba(250, 204, 21, 0.2)',
+                      color: '#fef08a',
+                      border: '1px solid rgba(250, 204, 21, 0.5)',
+                    }}
+                  >
+                    ⚡ 完美引爆 {result.dropHitSummary.perfectDrops}/{result.dropHitSummary.totalDrops}
+                    {result.dropHitSummary.maxPerfectDrops > 0
+                      ? ` (MAX ×${result.dropHitSummary.maxPerfectDrops})`
+                      : ''}
+                    {result.dropHitSummary.autoDrops > 0
+                      ? ` • AUTO ×${result.dropHitSummary.autoDrops}`
+                      : ''}
+                  </span>
+                )}
                 {result.activeMods?.lanePermutation && (
                   <span style={{ color: '#d8b4fe' }}>
                     RANDOM 軌道排列：{result.activeMods.lanePermutation.join('-')}

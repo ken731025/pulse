@@ -12,6 +12,7 @@ import type { ChronoState } from './ChronoWarpController';
 import { clampSuddenPlusRatio, computeEffectiveApproachMs } from './ChartModifiers';
 import type { PartyMode } from './CoopPartyManager';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
+import type { DropHitVisualState } from './DropHitController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
 
 let cachedCoarsePointer: boolean | null = null;
@@ -136,6 +137,7 @@ export interface RenderExtras {
   versusEngine?: GameEngine | null;
   partyMode?: PartyMode;
   safeArea?: SafeAreaInsetsLike;
+  dropState?: DropHitVisualState | null;
 }
 
 interface HitParticle {
@@ -1088,11 +1090,17 @@ export class CanvasRenderer {
         settings.layoutMode === 'split-center'
     );
 
+    const dropState = extras?.dropState ?? null;
+    const dropVisualActive = Boolean(
+      dropState?.enabled && (dropState.phase !== 'idle' || dropState.burst)
+    );
+
     // 髒矩形局部清除：僅清上一幀實際繪製過的區域，跳過中央 80%+ 空白影片區
     if (
       this.forceFullClear ||
       sizeChanged ||
       enableBridge ||
+      dropVisualActive ||
       this.prevDirtyRects.length === 0
     ) {
       ctx.clearRect(0, 0, width, height);
@@ -1319,6 +1327,47 @@ export class CanvasRenderer {
 
       const drawHeadY = note.state === 'holding' ? layout.judgeY : headY;
       const isMissed = note.state === 'missed';
+      const isChargeNote = Boolean(dropState?.enabled && dropState.chargeNoteIds.has(note.id));
+      const isDropHitNote = Boolean(dropState?.enabled && note.isDropHit);
+
+      // 巨型「一拍炸場｜DROP HIT」音符：橫跨所屬軌道群組光條 + 實際目標軌實心箭頭（跟隨 Mod 重排後的真實軌道）
+      if (isDropHitNote) {
+        const hostGroup = layout.groups.find((g) => g.side === lg.side) ?? layout.groups[0];
+        const isMaxReady = Boolean(dropState?.activeDrop?.isMax);
+        const dropH = isClassic ? 16 : 22;
+        const dy = drawHeadY - dropH / 2;
+
+        if (isMissed) ctx.globalAlpha = 0.4;
+        if (hostGroup) {
+          ctx.fillStyle = isMaxReady ? 'rgba(250, 204, 21, 0.28)' : 'rgba(56, 189, 248, 0.24)';
+          ctx.fillRect(hostGroup.x + 2, dy - 4, hostGroup.w - 4, dropH + 8);
+          ctx.fillStyle = isMaxReady ? '#facc15' : '#38bdf8';
+          ctx.fillRect(hostGroup.x + 2, drawHeadY - 2, hostGroup.w - 4, 4);
+        }
+
+        // 目標軌道主體與實心向下箭頭（明確指示玩家實際要按的那一軌）
+        const inset = 2;
+        const nx = lg.x + inset;
+        const nw = lg.width - inset * 2;
+        ctx.fillStyle = isMaxReady ? '#fef08a' : '#e0f2fe';
+        ctx.fillRect(nx, dy, nw, dropH);
+        ctx.fillStyle = isMaxReady ? '#f59e0b' : '#0284c7';
+        ctx.fillRect(nx + 2, dy + 3, Math.max(4, nw - 4), dropH - 6);
+
+        // 實心箭頭指向判定線
+        const cx = lg.x + lg.width / 2;
+        const arrowW = Math.min(16, Math.max(8, nw * 0.34));
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(cx - arrowW, dy + 4);
+        ctx.lineTo(cx + arrowW, dy + 4);
+        ctx.lineTo(cx, dy + dropH - 3);
+        ctx.closePath();
+        ctx.fill();
+
+        if (isMissed) ctx.globalAlpha = 1;
+        continue;
+      }
 
       // 長押本體光帶（使用雙層純色取代每顆 Gradient）
       if (isLong) {
@@ -1366,8 +1415,15 @@ export class CanvasRenderer {
       if (isMissed) ctx.globalAlpha = 0.4;
 
       if (isClassic) {
-        // 經典 BM98 薄型金屬三段高反差音符條（頂高光 / 中主色 / 底陰影）
-        if (lg.isScratch) {
+        // 經典 BM98 薄型金屬三段高反差音符條（頂高光 / 中主色 / 底陰影；蓄力段短音改耀眼金色）
+        if (isChargeNote && !isMissed) {
+          ctx.fillStyle = '#fef9c3';
+          ctx.fillRect(nx, ny, nw, 2);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
+        } else if (lg.isScratch) {
           ctx.fillStyle = '#fda4af';
           ctx.fillRect(nx, ny, nw, 2);
           ctx.fillStyle = '#e11d48';
@@ -1393,7 +1449,14 @@ export class CanvasRenderer {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
         ctx.fillRect(nx + 2, ny + 1, Math.max(2, nw - 4), 1);
       } else {
-        if (lg.isScratch) {
+        if (isChargeNote && !isMissed) {
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
+          ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(nx, ny, nw, noteH);
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
+        } else if (lg.isScratch) {
           ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
           ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
           ctx.fillStyle = '#f43f5e';
@@ -1478,6 +1541,11 @@ export class CanvasRenderer {
         extras?.chronoEnergy,
         visualNowMs
       );
+    }
+
+    // 5d. 「一拍炸場｜DROP HIT」蓄力外圈、留白收束光環、引爆放射波與四拍彩色尾焰
+    if (dropState?.enabled && (dropState.phase !== 'idle' || dropState.burst)) {
+      this.drawDropHitEffects(ctx, layout, laneMap, dropState, width, height);
     }
 
     // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座
@@ -2413,6 +2481,196 @@ export class CanvasRenderer {
         ctx.fillText(label, cx + cw / 2, bottomY - 5);
       }
     }
+    ctx.restore();
+  }
+
+  /**
+   * 「一拍炸場｜DROP HIT」蓄力外圈、留白收束光環、引爆放射波與四拍彩色尾焰（零 shadowBlur）
+   */
+  private drawDropHitEffects(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    laneMap: Map<number, LaneGeometry>,
+    dropState: DropHitVisualState,
+    canvasW: number,
+    canvasH: number
+  ): void {
+    const trackHeight = Math.max(40, layout.judgeY - layout.trackTop);
+    const active = dropState.activeDrop;
+
+    ctx.save();
+
+    // 1. 蓄力段 (T-8B..T-B)：在目標軌道所屬群組中上方繪製蓄力進度外圈，達 75% 點亮 MAX
+    if (active && (dropState.phase === 'charging' || dropState.phase === 'silence')) {
+      const targetLg = laneMap.get(active.dropLane);
+      const hostGroup =
+        (targetLg && layout.groups.find((g) => g.side === targetLg.side)) ?? layout.groups[0];
+      const cx = targetLg
+        ? targetLg.x + targetLg.width / 2
+        : hostGroup
+        ? hostGroup.x + hostGroup.w / 2
+        : canvasW / 2;
+      const meterCx = hostGroup ? hostGroup.x + hostGroup.w / 2 : cx;
+      const meterCy = layout.trackTop + Math.min(92, trackHeight * 0.24);
+      const ringR = layout.isPortraitMobile ? 24 : 30;
+
+      // 註冊髒矩形
+      this.addDirtyRect(meterCx - ringR - 80, meterCy - ringR - 24, (ringR + 80) * 2, (ringR + 28) * 2, canvasW, canvasH);
+
+      // 底圈
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+      ctx.beginPath();
+      ctx.arc(meterCx, meterCy, ringR + 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(meterCx, meterCy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 充能弧線
+      const startAngle = -Math.PI / 2;
+      const endAngle = startAngle + Math.PI * 2 * Math.max(0, Math.min(1, active.chargeRatio));
+      ctx.strokeStyle = active.isMax ? '#facc15' : '#38bdf8';
+      ctx.lineWidth = active.isMax ? 5.5 : 4.5;
+      ctx.beginPath();
+      ctx.arc(meterCx, meterCy, ringR, startAngle, endAngle);
+      ctx.stroke();
+
+      // 中心百分比 / MAX 字樣
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = active.isMax ? '900 13px Orbitron, sans-serif' : '800 11px Orbitron, sans-serif';
+      ctx.fillStyle = active.isMax ? '#fef08a' : '#e0f2fe';
+      ctx.fillText(
+        active.isMax ? 'MAX' : `${Math.round(active.chargeRatio * 100)}%`,
+        meterCx,
+        meterCy - 2
+      );
+      ctx.font = '700 8px Orbitron, sans-serif';
+      ctx.fillStyle = active.isMax ? '#facc15' : '#7dd3fc';
+      ctx.fillText('DROP', meterCx, meterCy + 11);
+
+      // 2. 留白一拍 (T-B..T)：收束對準光圈直鎖目標軌道判定點（不遮蔽判定線）
+      if (dropState.phase === 'silence') {
+        const sp = Math.max(0, Math.min(1, active.silenceProgress));
+        const targetX = targetLg ? targetLg.x + targetLg.width / 2 : meterCx;
+        const targetY = layout.judgeY;
+        const maxConvergeR = Math.min(115, Math.max(56, (hostGroup?.w ?? 180) * 0.56));
+        const convergeR = Math.max(14, maxConvergeR * (1 - sp * 0.86));
+
+        this.addDirtyRect(
+          targetX - maxConvergeR - 12,
+          targetY - maxConvergeR - 46,
+          (maxConvergeR + 12) * 2,
+          (maxConvergeR + 46) * 2,
+          canvasW,
+          canvasH
+        );
+
+        // 收束外環（橫跨軌道聚焦至實際目標鍵）
+        ctx.strokeStyle = active.isMax
+          ? `rgba(250, 204, 21, ${(0.45 + sp * 0.55).toFixed(3)})`
+          : `rgba(56, 189, 248, ${(0.45 + sp * 0.55).toFixed(3)})`;
+        ctx.lineWidth = 3 + sp * 2.5;
+        ctx.beginPath();
+        ctx.arc(targetX, targetY, convergeR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 目標軌道固定鎖定內圈
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(targetX, targetY, 15, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 新手首次引爆提示（例如 SODA ROCKET：「等圓圈合起來再按」）
+        if (active.tutorialHint) {
+          const hintY = Math.max(layout.trackTop + 26, meterCy + ringR + 22);
+          ctx.font = '700 13px "Noto Sans TC", sans-serif';
+          const tw = ctx.measureText(active.tutorialHint).width + 24;
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+          this.roundRect(ctx, meterCx - tw / 2, hintY - 14, tw, 28, 99);
+          ctx.fill();
+          ctx.strokeStyle = active.isMax ? '#facc15' : '#38bdf8';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = '#fef08a';
+          ctx.fillText(active.tutorialHint, meterCx, hintY + 1);
+        }
+      }
+    }
+
+    // 3. 引爆放射波與 4 拍彩色尾焰（MAX + P-GREAT 專屬）
+    const burst = dropState.burst;
+    if (burst) {
+      const inv = 1 - burst.progress01;
+      const targetLg = laneMap.get(burst.lane);
+      const hostGroup =
+        (targetLg && layout.groups.find((g) => g.side === targetLg.side)) ?? layout.groups[0];
+      const bx = targetLg
+        ? targetLg.x + targetLg.width / 2
+        : hostGroup
+        ? hostGroup.x + hostGroup.w / 2
+        : canvasW / 2;
+      const by = layout.judgeY;
+
+      if (burst.kind !== 'miss') {
+        const waveR = 24 + burst.progress01 * Math.min(canvasW, canvasH) * 0.45;
+        ctx.strokeStyle = burst.rainbowTrail
+          ? `hsla(${Math.round(burst.progress01 * 340 + 35)}, 95%, 65%, ${(inv * 0.9).toFixed(3)})`
+          : `rgba(56, 189, 248, ${(inv * 0.82).toFixed(3)})`;
+        ctx.lineWidth = Math.max(2, inv * 9);
+        ctx.beginPath();
+        ctx.arc(bx, by, waveR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // MAX + 最高判定：四拍彩色軌道邊框尾焰
+        if (burst.rainbowTrail) {
+          const hue1 = Math.round((burst.progress01 * 540) % 360);
+          const hue2 = (hue1 + 120) % 360;
+          const totalH = trackHeight + layout.keyDeckHeight;
+          for (let gi = 0; gi < layout.groups.length; gi++) {
+            const grp = layout.groups[gi];
+            ctx.strokeStyle = `hsla(${gi % 2 === 0 ? hue1 : hue2}, 95%, 64%, ${(inv * 0.85).toFixed(3)})`;
+            ctx.lineWidth = 3 + inv * 3;
+            ctx.strokeRect(grp.x - 2, layout.trackTop - 2, grp.w + 4, totalH + 4);
+          }
+        }
+      }
+
+      // 前 55% 顯示醒目引爆文字標語
+      if (burst.progress01 < 0.55) {
+        const labelAlpha = Math.min(1, (0.55 - burst.progress01) / 0.2);
+        const bannerCx = hostGroup ? hostGroup.x + hostGroup.w / 2 : bx;
+        const bannerCy = layout.trackTop + Math.min(110, trackHeight * 0.3) - burst.progress01 * 28;
+        const title = burst.isAuto
+          ? 'AUTO DROP HIT'
+          : burst.kind === 'perfect-max'
+          ? 'MAX DROP HIT!!'
+          : burst.kind === 'perfect'
+          ? 'PERFECT DROP!'
+          : burst.kind === 'hit'
+          ? 'DROP HIT!'
+          : 'SOFT LANDING';
+        ctx.globalAlpha = labelAlpha;
+        ctx.font = '900 18px Orbitron, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle =
+          burst.isAuto
+            ? '#fde047'
+            : burst.kind === 'perfect-max'
+            ? '#fef08a'
+            : burst.kind === 'miss'
+            ? '#94a3b8'
+            : '#38bdf8';
+        ctx.fillText(title, bannerCx, bannerCy);
+        ctx.globalAlpha = 1;
+      }
+    }
+
     ctx.restore();
   }
 
