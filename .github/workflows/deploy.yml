@@ -35,6 +35,8 @@ jobs:
         run: npm run test
 
       - name: Build production bundle
+        env:
+          VITE_ONLINE_WS_URL: wss://pulse-online.music2027.workers.dev
         run: npm run build
 
       - name: Setup GitHub Pages

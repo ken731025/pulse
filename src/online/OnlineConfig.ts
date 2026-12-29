@@ -1,12 +1,13 @@
 const RELAY_URL_KEY = 'pulse_online_relay_url_v1';
 const PLAYER_ID_KEY = 'pulse_online_player_id_v1';
+const DEFAULT_RELAY_WS_URL = 'wss://pulse-online.music2027.workers.dev';
 
 export function getDefaultRelayUrl(): string {
   const envUrl =
     typeof import.meta !== 'undefined' && import.meta.env
       ? (import.meta.env.VITE_ONLINE_WS_URL as string | undefined)
       : undefined;
-  return envUrl ? envUrl.trim() : '';
+  return envUrl && envUrl.trim() ? envUrl.trim() : DEFAULT_RELAY_WS_URL;
 }
 
 export function loadRelayUrl(): string {
