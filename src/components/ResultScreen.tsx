@@ -16,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
+import { formatActiveModBadges } from '../engine/ChartModifiers';
 import { analyzeTimingDeltas } from '../engine/OffsetDiagnostics';
 import {
   copyReceiptToClipboard,
@@ -286,6 +287,8 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               >
                 {result.failedOut
                   ? `TRACK CLOSED AT ${Math.round(result.failProgress ?? 0)}%`
+                  : result.activeMods?.autoScratch && result.cleared
+                  ? 'ASSIST CLEAR (AUTO-S)'
                   : result.fullCombo
                   ? 'FULL COMBO !!'
                   : result.cleared
@@ -320,11 +323,45 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                   ? 'PRACTICE'
                   : 'BM98 NORMAL'}
               </span>
+              {formatActiveModBadges(result.activeMods).map((tag) => (
+                <span
+                  key={tag}
+                  className="badge font-display"
+                  style={{
+                    background: tag.startsWith('SUD+')
+                      ? 'rgba(74, 222, 128, 0.2)'
+                      : tag === 'AUTO-S'
+                      ? 'rgba(250, 204, 21, 0.24)'
+                      : 'rgba(168, 85, 247, 0.26)',
+                    color: tag.startsWith('SUD+')
+                      ? '#4ade80'
+                      : tag === 'AUTO-S'
+                      ? '#fde047'
+                      : '#e9d5ff',
+                  }}
+                >
+                  {tag}
+                </span>
+              ))}
             </div>
             <h1 className="font-display" style={{ margin: 0, fontSize: 28 }}>
               {result.title}
             </h1>
             <div style={{ color: '#94a3b8', fontSize: 14, marginTop: 2 }}>{result.artist}</div>
+            {(result.activeMods?.lanePermutation || result.activeMods?.autoScratch) && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}>
+                {result.activeMods?.lanePermutation && (
+                  <span style={{ color: '#d8b4fe' }}>
+                    RANDOM 軌道排列：{result.activeMods.lanePermutation.join('-')}
+                  </span>
+                )}
+                {result.activeMods?.autoScratch && (
+                  <span style={{ color: '#fde047' }}>
+                    AUTO-SCRATCH 輔助模式：本次成績未覆寫正式最佳紀錄
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 巨大評級字母 */}

@@ -1,3 +1,4 @@
+import { formatActiveModBadges } from '../engine/ChartModifiers';
 import type { PlayResult } from '../types/game';
 import { drawQrToCanvas } from './QrMatrix';
 
@@ -518,8 +519,19 @@ export function renderReceiptToCanvas(
   y += 24;
 
   ctx.fillStyle = mutedInk;
+  const modBadges = formatActiveModBadges(result.activeMods);
   ctx.font = `17px ${FONT_SANS}`;
-  ctx.fillText(truncateText(ctx, `by ${result.artist || 'UNKNOWN'}`, innerW - 145), innerLeft, y);
+  ctx.fillText(
+    truncateText(
+      ctx,
+      modBadges.length > 0
+        ? `by ${result.artist || 'UNKNOWN'}  [${modBadges.join(' • ')}]`
+        : `by ${result.artist || 'UNKNOWN'}`,
+      innerW - 145
+    ),
+    innerLeft,
+    y
+  );
 
   // 右上復古結果印章
   ctx.save();
@@ -534,7 +546,11 @@ export function renderReceiptToCanvas(
   ctx.fillStyle = stampColor;
   ctx.textAlign = 'center';
   ctx.font = `900 18px ${FONT_MONO}`;
-  ctx.fillText(roast.stampText, 0, -2);
+  ctx.fillText(
+    result.activeMods?.autoScratch && result.cleared ? 'ASSIST CLR' : roast.stampText,
+    0,
+    -2
+  );
   ctx.font = `bold 16px ${FONT_MONO}`;
   ctx.fillText(`RANK ${result.rank}`, 0, 17);
   ctx.restore();

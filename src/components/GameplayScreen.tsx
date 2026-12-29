@@ -26,6 +26,12 @@ import { YouTubePlayerController, type YouTubePlayerStatus } from '../audio/YouT
 import { shouldUseNativeYouTubePlayer } from '../native/pulseYouTube';
 import { CanvasRenderer, type LayoutMetrics, type RenderExtras } from '../engine/CanvasRenderer';
 import {
+  applyLaneModifier,
+  clampSuddenPlusRatio,
+  computeEffectiveApproachMs,
+  formatActiveModBadges,
+} from '../engine/ChartModifiers';
+import {
   ChronoWarpController,
   type ChronoState,
   type ChronoWarpMode,
@@ -43,7 +49,7 @@ import { triggerHaptic } from '../input/HapticsController';
 import { TurntableController } from '../input/TurntableController';
 import type { GhostChallengePayload } from '../social/ShareCodec';
 import type { ChartNote, LayoutMode, PulseChart } from '../types/chart';
-import type { JudgeGrade, PlayerSettings, PlayResult, SafeAreaInsets } from '../types/game';
+import type { ActiveModSummary, JudgeGrade, PlayerSettings, PlayResult, SafeAreaInsets } from '../types/game';
 import {
   ArcadeCabinetOverlay,
   type ArcadeCabinetOverlayHandle,
@@ -117,6 +123,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   const engineRef = useRef<GameEngine | null>(null);
   const engineP2Ref = useRef<GameEngine | null>(null);
+  const activeModsRef = useRef<ActiveModSummary>({
+    laneMod: settings.laneMod ?? 'off',
+    suddenPlusRatio: clampSuddenPlusRatio(settings.suddenPlusRatio),
+    autoScratch: Boolean(settings.autoScratch) && chart.keyMode === '5k+s',
+  });
   const coopTrackerRef = useRef<CoopTracker | null>(null);
   const crossOriginsRef = useRef<Map<string, number> | undefined>(undefined);
   const chronoRef = useRef<ChronoWarpController>(new ChronoWarpController());
@@ -322,9 +333,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     [syncChronoRate]
   );
 
-  // 輔助：組裝最終結算結果（附帶 coopReport / versusResult）
+  // 輔助：組裝最終結算結果（附帶 coopReport / versusResult / activeMods）
   const buildFinalPlayResult = useCallback((p1Engine: GameEngine): PlayResult => {
     const base = p1Engine.buildResult();
+    const curSudden = clampSuddenPlusRatio(settingsRef.current.suddenPlusRatio);
+    base.activeMods = {
+      ...activeModsRef.current,
+      suddenPlusRatio: curSudden,
+      autoScratch: p1Engine.autoScratch,
+    };
     if (settingsRef.current.partyMode === 'coop-2p' && coopTrackerRef.current) {
       base.coopReport = coopTrackerRef.current.buildBlameReport(
         p1Engine.failedOut,
@@ -627,7 +644,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
     const activeParty = settingsRef.current.partyMode;
     const versusActive = activeParty === 'versus-split' || activeParty === 'tabletop-180';
-    const effectiveChart = versusActive ? normalizeChartTo4K(chart) : chart;
+    const baseChart = versusActive ? normalizeChartTo4K(chart) : chart;
+    const modResult = applyLaneModifier(baseChart, settingsRef.current.laneMod ?? 'off');
+    const effectiveChart = modResult.chart;
+    const autoScratchActive =
+      !versusActive &&
+      Boolean(settingsRef.current.autoScratch) &&
+      effectiveChart.keyMode === '5k+s';
+
+    activeModsRef.current = {
+      laneMod: modResult.laneMod,
+      suddenPlusRatio: clampSuddenPlusRatio(settingsRef.current.suddenPlusRatio),
+      autoScratch: autoScratchActive,
+      lanePermutation: modResult.permutation,
+    };
 
     firstNoteMsRef.current =
       effectiveChart.notes.length > 0 ? Math.min(...effectiveChart.notes.map((n) => n.timeMs)) : 0;
@@ -636,7 +666,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       effectiveChart,
       versusActive ? 'practice-nofail' : settingsRef.current.gaugeMode,
       settingsRef.current.survivalMissLimit,
-      settingsRef.current.judgePreset
+      settingsRef.current.judgePreset,
+      autoScratchActive
     );
     engineRef.current = engine;
 
@@ -645,7 +676,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         effectiveChart,
         'practice-nofail',
         settingsRef.current.survivalMissLimit,
-        settingsRef.current.judgePreset
+        settingsRef.current.judgePreset,
+        false
       );
     } else {
       engineP2Ref.current = null;
@@ -875,7 +907,22 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 const ev = engine.autoJudgeEvents[i];
                 coopTrackerRef.current?.recordJudge(ev.lane, ev.grade);
                 chronoRef.current.onJudge(ev.grade);
-                if (ev.grade === 'BAD' || ev.grade === 'POOR') {
+                if (ev.isAutoScratch) {
+                  if (curSettings.harmonicInstrument !== 'off' && chart.sourceType !== 'bms') {
+                    sharedAudioEngine.playHarmonicNote({
+                      instrument: curSettings.harmonicInstrument,
+                      chartId: chart.youtubeVideoId || chart.id,
+                      bpm: chart.bpm,
+                      songTimeMs: adjustedSongMs,
+                      lane: 0,
+                      keyMode: engine.chart.keyMode,
+                      grade: ev.grade,
+                      volume: curSettings.hitsoundVolume,
+                    });
+                  } else {
+                    sharedAudioEngine.playKeysound(ev.keysoundId, true);
+                  }
+                } else if (ev.grade === 'BAD' || ev.grade === 'POOR') {
                   triggerHaptic('miss', curSettings.hapticsEnabled);
                 }
               }
@@ -1409,9 +1456,22 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         if (e.code === 'KeyQ') {
           e.preventDefault();
           toggleChronoWarp('bullet');
+          return;
         } else if (e.code === 'KeyE') {
           e.preventDefault();
           toggleChronoWarp('overclock');
+          return;
+        }
+      }
+
+      // BM98 SUDDEN+ 即時微調熱鍵：[ 收起簾幕 (-5%) / ] 拉下簾幕 (+5%)
+      if ((e.code === 'BracketLeft' || e.code === 'BracketRight') && !e.repeat) {
+        e.preventDefault();
+        const curSud = clampSuddenPlusRatio(settingsRef.current.suddenPlusRatio);
+        const delta = e.code === 'BracketRight' ? 0.05 : -0.05;
+        const nextSud = clampSuddenPlusRatio(curSud + delta);
+        if (nextSud !== curSud) {
+          onUpdateSettings({ ...settingsRef.current, suddenPlusRatio: nextSud });
         }
       }
     };
@@ -1453,7 +1513,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [chart, arcadeReady, isYouTube, toggleChronoWarp, togglePause, triggerLaneDown, triggerLaneUp]);
+  }, [chart, arcadeReady, isYouTube, onUpdateSettings, toggleChronoWarp, togglePause, triggerLaneDown, triggerLaneUp]);
 
   // 當玩家點擊 YouTube 影片上的「略過廣告」後，自動將鍵盤焦點優雅拉回遊戲視窗
   useEffect(() => {
@@ -2316,6 +2376,39 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 {chart.difficulty} ★{chart.level}
               </span>
             )}
+            {!portraitMobile &&
+              formatActiveModBadges({
+                laneMod: settings.laneMod ?? 'off',
+                suddenPlusRatio: clampSuddenPlusRatio(settings.suddenPlusRatio),
+                autoScratch: !isVersusMode && Boolean(settings.autoScratch) && chart.keyMode === '5k+s',
+              }).map((tag) => (
+                <span
+                  key={tag}
+                  className="badge font-display"
+                  style={{
+                    background: tag.startsWith('SUD+')
+                      ? 'rgba(74, 222, 128, 0.18)'
+                      : tag === 'AUTO-S'
+                      ? 'rgba(250, 204, 21, 0.2)'
+                      : 'rgba(168, 85, 247, 0.24)',
+                    color: tag.startsWith('SUD+')
+                      ? '#4ade80'
+                      : tag === 'AUTO-S'
+                      ? '#fde047'
+                      : '#e9d5ff',
+                    border: `1px solid ${
+                      tag.startsWith('SUD+')
+                        ? 'rgba(74, 222, 128, 0.48)'
+                        : tag === 'AUTO-S'
+                        ? 'rgba(250, 204, 21, 0.5)'
+                        : 'rgba(192, 132, 252, 0.48)'
+                    }`,
+                    flexShrink: 0,
+                  }}
+                >
+                  {tag}
+                </span>
+              ))}
           </div>
         </div>
 
@@ -3191,6 +3284,56 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   onUpdateSettings({ ...settings, hiSpeed: parseFloat(e.target.value) })
                 }
               />
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
+                <span style={{ color: '#86efac', fontWeight: 700 }}>
+                  BM98 SUDDEN+ 軌道簾幕（熱鍵 [ / ]）
+                </span>
+                <strong className="font-display" style={{ color: '#4ade80' }}>
+                  {Math.round(clampSuddenPlusRatio(settings.suddenPlusRatio) * 100)}% •{' '}
+                  {computeEffectiveApproachMs(
+                    layoutMetricsRef.current
+                      ? layoutMetricsRef.current.judgeY - layoutMetricsRef.current.trackTop
+                      : 540,
+                    settings.hiSpeed,
+                    settings.normalizeHiSpeed,
+                    settings.suddenPlusRatio
+                  )}
+                  ms
+                </strong>
+              </div>
+              <input
+                type="range"
+                className="slider-neon"
+                min={0}
+                max={65}
+                step={5}
+                value={Math.round(clampSuddenPlusRatio(settings.suddenPlusRatio) * 100)}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    suddenPlusRatio: clampSuddenPlusRatio(parseInt(e.target.value, 10) / 100),
+                  })
+                }
+              />
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                {[0, 0.2, 0.35, 0.5].map((ratio) => {
+                  const active = Math.abs(clampSuddenPlusRatio(settings.suddenPlusRatio) - ratio) < 0.01;
+                  return (
+                    <button
+                      key={ratio}
+                      type="button"
+                      className={`neon-btn ${active ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                      style={{ flex: 1, padding: '4px 0', fontSize: 11, justifyContent: 'center' }}
+                      onClick={() => onUpdateSettings({ ...settings, suddenPlusRatio: ratio })}
+                    >
+                      {ratio === 0 ? 'OFF' : `${Math.round(ratio * 100)}%`}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div>

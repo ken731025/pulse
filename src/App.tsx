@@ -233,9 +233,12 @@ export const App: React.FC = () => {
 
   const handleCompletePlay = useCallback(async (result: PlayResult) => {
     setLastResult(result);
-    const updatedBest = await savePlayResult(result);
-    if (updatedBest) {
-      setRecords((prev) => ({ ...prev, [result.chartId]: updatedBest }));
+    // AUTO-SCRATCH 輔助模式不覆寫正式最佳紀錄，保留 BM98 / IIDX ASSIST 公平性
+    if (!result.activeMods?.autoScratch) {
+      const updatedBest = await savePlayResult(result);
+      if (updatedBest) {
+        setRecords((prev) => ({ ...prev, [result.chartId]: updatedBest }));
+      }
     }
     setView('result');
   }, []);

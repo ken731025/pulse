@@ -21,6 +21,14 @@ export type TrackStyle = 'auto' | 'bm98-classic' | 'touch-wide';
 export type ResolvedTrackStyle = 'bm98-classic' | 'touch-wide';
 export type ScratchSide = 'right' | 'left';
 export type OneHandMode = 'off' | 'left' | 'right';
+export type LaneMod = 'off' | 'mirror' | 'random' | 's-random';
+
+export interface ActiveModSummary {
+  laneMod: LaneMod;
+  suddenPlusRatio: number; // 0 ~ 0.65
+  autoScratch: boolean;
+  lanePermutation?: number[];
+}
 
 export interface SafeAreaInsets {
   top: number;
@@ -70,6 +78,9 @@ export interface PlayerSettings {
   judgeLineOffsetPx: number; // 0 ~ 90 px
   oneHandMode: OneHandMode;
   hapticsEnabled: boolean;
+  laneMod: LaneMod;          // BM98 譜面軌道改裝：off / mirror / random / s-random
+  suddenPlusRatio: number;   // Sudden+ 上方軌道簾幕遮蔽比例 (0 ~ 0.65)
+  autoScratch: boolean;      // 5K+S 自動轉盤輔助（標記為 ASSIST）
 }
 
 export const DEFAULT_KEY_BINDINGS_FLAT: KeyBindings = {
@@ -123,6 +134,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   judgeLineOffsetPx: 0,
   oneHandMode: 'off',
   hapticsEnabled: true,
+  laneMod: 'off',
+  suddenPlusRatio: 0,
+  autoScratch: false,
 };
 
 export interface JudgeCounts {
@@ -173,6 +187,7 @@ export interface PlayResult {
   scoreBuckets?: number[];
   coopReport?: CoopBlameReport;
   versusResult?: VersusResult;
+  activeMods?: ActiveModSummary;
   playedAt: number;
 }
 

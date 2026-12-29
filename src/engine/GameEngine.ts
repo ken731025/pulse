@@ -51,11 +51,19 @@ export interface LanePressOutcome {
   keysoundId?: string;
 }
 
+export interface AutoJudgeEvent {
+  lane: number;
+  grade: JudgeGrade;
+  isAutoScratch?: boolean;
+  keysoundId?: string;
+}
+
 export class GameEngine {
   public readonly chart: PulseChart;
   public readonly gaugeMode: GaugeMode;
   public readonly missLimit: number;
   public readonly judgePreset: JudgeTimingPreset;
+  public readonly autoScratch: boolean;
   public readonly windows: JudgeWindowConfig;
   public readonly notes: RuntimeNote[];
 
@@ -87,8 +95,8 @@ export class GameEngine {
   private hasNonUnitMultiplier = false;
 
   public lastJudge: JudgeEvent | null = null;
-  /** 最近一次 update() 期間產生的自動判定（漏判 POOR / 長押自然收尾 P-GREAT），每幀復用零 GC */
-  public readonly autoJudgeEvents: { lane: number; grade: JudgeGrade }[] = [];
+  /** 最近一次 update() 期間產生的自動判定（漏判 POOR / 長押自然收尾 P-GREAT / 自動轉盤 P-GREAT），每幀復用零 GC */
+  public readonly autoJudgeEvents: AutoJudgeEvent[] = [];
   public lanePressed: boolean[];
   public laneFlashTime: number[];
   public scratchAngle = 0;
@@ -105,12 +113,14 @@ export class GameEngine {
     chart: PulseChart,
     gaugeMode: GaugeMode = 'bm98-normal',
     survivalMissLimit = 15,
-    judgePreset: JudgeTimingPreset = 'relaxed'
+    judgePreset: JudgeTimingPreset = 'relaxed',
+    autoScratch = false
   ) {
     this.chart = chart;
     this.gaugeMode = gaugeMode;
     this.missLimit = Math.max(1, Math.round(survivalMissLimit));
     this.judgePreset = judgePreset;
+    this.autoScratch = Boolean(autoScratch) && chart.keyMode === '5k+s';
     this.windows = judgePreset === 'arcade' ? JUDGE_WINDOWS_ARCADE : JUDGE_WINDOWS_RELAXED;
     this.notes = chart.notes
       .map((n) => ({ ...n, state: 'pending' as NoteRuntimeState }))
@@ -177,6 +187,10 @@ export class GameEngine {
 
     if (this.chart.keyMode === '5k+s' && lane === 0) {
       this.scratchVelocity = 0.24;
+      // AUTO-SCRATCH 啟用時，玩家誤觸轉盤僅保留視覺旋轉回饋，不搶判也不產生誤判 BAD
+      if (this.autoScratch) {
+        return {};
+      }
     }
 
     // 尋找此軌最接近且在判定窗內的 pending 音符
@@ -243,6 +257,10 @@ export class GameEngine {
 
   public handleLaneUp(lane: number, songTimeMs: number, visualNowMs: number): JudgeEvent | null {
     if (lane < 0 || lane >= this.lanePressed.length) return null;
+    if (this.autoScratch && this.chart.keyMode === '5k+s' && lane === 0) {
+      this.lanePressed[0] = false;
+      return null;
+    }
     this.lanePressed[lane] = false;
 
     for (let i = this.updateStartIndex; i < this.notes.length; i++) {
@@ -303,6 +321,26 @@ export class GameEngine {
     for (let i = this.updateStartIndex; i < this.notes.length; i++) {
       const note = this.notes[i];
       if (note.state === 'pending') {
+        // AUTO-SCRATCH：在 5K+S 模式下於音符精準落點自動完美搓盤
+        if (this.autoScratch && note.lane === 0 && songTimeMs >= note.timeMs) {
+          this.laneFlashTime[0] = visualNowMs;
+          this.scratchVelocity = 0.26;
+          if (note.endTimeMs && note.endTimeMs > note.timeMs) {
+            note.state = 'holding';
+            note.holdStartMs = songTimeMs;
+            this.lanePressed[0] = true;
+          } else {
+            note.state = 'hit';
+          }
+          this.applyJudge('P-GREAT', 0, 0, visualNowMs, false);
+          this.autoJudgeEvents.push({
+            lane: 0,
+            grade: 'P-GREAT',
+            isAutoScratch: true,
+            keysoundId: note.keysoundId,
+          });
+          continue;
+        }
         if (songTimeMs - note.timeMs > this.windows.MISS) {
           note.state = 'missed';
           this.applyJudge('POOR', note.lane, this.windows.MISS, visualNowMs, false);
@@ -316,8 +354,16 @@ export class GameEngine {
         // 長押按住超過尾端時間自動完美收尾
         if (songTimeMs >= note.endTimeMs) {
           note.state = 'hit';
+          if (this.autoScratch && note.lane === 0) {
+            this.lanePressed[0] = false;
+            this.laneFlashTime[0] = visualNowMs;
+          }
           this.applyJudge('P-GREAT', note.lane, 0, visualNowMs, true);
-          this.autoJudgeEvents.push({ lane: note.lane, grade: 'P-GREAT' });
+          this.autoJudgeEvents.push({
+            lane: note.lane,
+            grade: 'P-GREAT',
+            isAutoScratch: this.autoScratch && note.lane === 0 ? true : undefined,
+          });
         }
       }
 

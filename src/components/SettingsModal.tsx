@@ -13,6 +13,10 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  clampSuddenPlusRatio,
+  computeEffectiveApproachMs,
+} from '../engine/ChartModifiers';
 import { OFFSET_MAX_MS, OFFSET_MIN_MS } from '../engine/OffsetDiagnostics';
 import { TurntableController, type GyroPermissionStatus } from '../input/TurntableController';
 import {
@@ -23,6 +27,7 @@ import {
   type GaugeMode,
   type HarmonicInstrument,
   type JudgeTimingPreset,
+  type LaneMod,
   type OneHandMode,
   type PartyMode,
   type PlayerSettings,
@@ -445,6 +450,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* 🎛️ BM98 經典 Mod Rack */}
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.76)',
+                border: '1px solid rgba(74, 222, 128, 0.34)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ color: '#4ade80', fontWeight: 700, fontSize: 13 }}>
+                🎛️ BM98 經典 MOD RACK
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12, color: '#cbd5e1', marginBottom: 6 }}>譜面軌道改裝 (Lane Mod)</div>
+                <div className="pill-toggle" style={{ width: '100%' }}>
+                  {(
+                    [
+                      ['off', 'OFF'],
+                      ['mirror', 'MIRROR'],
+                      ['random', 'RANDOM'],
+                      ['s-random', 'S-RAN'],
+                    ] as [LaneMod, string][]
+                  ).map(([modVal, label]) => (
+                    <button
+                      key={modVal}
+                      type="button"
+                      style={{ flex: 1, justifyContent: 'center', fontSize: 11.5 }}
+                      className={(settings.laneMod ?? 'off') === modVal ? 'active' : ''}
+                      onClick={() => update('laneMod', modVal)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
+                  MIRROR 左右鏡像、RANDOM 全曲軌道洗牌、S-RAN 逐音符防撞軌亂打（5K+S 轉盤固定不動）。
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                  <span>SUDDEN+ 上方簾幕遮蔽（熱鍵 [ / ]）</span>
+                  <strong className="font-display" style={{ color: '#4ade80' }}>
+                    {Math.round(clampSuddenPlusRatio(settings.suddenPlusRatio) * 100)}% •{' '}
+                    {computeEffectiveApproachMs(
+                      540,
+                      settings.hiSpeed,
+                      settings.normalizeHiSpeed,
+                      settings.suddenPlusRatio
+                    )}
+                    ms
+                  </strong>
+                </div>
+                <input
+                  type="range"
+                  className="slider-neon"
+                  min={0}
+                  max={65}
+                  step={5}
+                  value={Math.round(clampSuddenPlusRatio(settings.suddenPlusRatio) * 100)}
+                  onChange={(e) =>
+                    update('suddenPlusRatio', clampSuddenPlusRatio(parseInt(e.target.value, 10) / 100))
+                  }
+                />
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontSize: 12.5 }}>
+                <input
+                  type="checkbox"
+                  style={{ marginTop: 2 }}
+                  checked={Boolean(settings.autoScratch)}
+                  onChange={(e) => update('autoScratch', e.target.checked)}
+                />
+                <span>
+                  <strong style={{ color: '#fef08a' }}>AUTO-SCRATCH 自動轉盤（5K+S 專用）</strong>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                    自動精準搓盤、專注 5 鍵練習（結算標記 ASSIST 且不覆寫正式最佳紀錄）。
+                  </div>
+                </span>
+              </label>
             </div>
 
             <div style={{ display: 'flex', gap: 16, fontSize: 13, flexWrap: 'wrap' }}>

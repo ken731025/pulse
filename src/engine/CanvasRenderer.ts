@@ -9,6 +9,7 @@ import {
   type TrackStyle,
 } from '../types/game';
 import type { ChronoState } from './ChronoWarpController';
+import { clampSuddenPlusRatio, computeEffectiveApproachMs } from './ChartModifiers';
 import type { PartyMode } from './CoopPartyManager';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { GameEngine, RuntimeNote } from './GameEngine';
@@ -1431,6 +1432,26 @@ export class CanvasRenderer {
     }
     ctx.restore();
 
+    // 5a. BM98 Sudden+ 上方軌道簾幕遮罩（於音符之後、立交橋與判定文字之前繪製，呈現音符自閘門下方滑出效果）
+    const suddenRatio = clampSuddenPlusRatio(settings.suddenPlusRatio);
+    if (suddenRatio > 0) {
+      const effApproachMs = computeEffectiveApproachMs(
+        trackHeight,
+        settings.hiSpeed,
+        mobileSettings.normalizeHiSpeed,
+        suddenRatio
+      );
+      this.drawSuddenPlusCurtain(
+        ctx,
+        layout.groups,
+        layout.trackTop,
+        trackHeight,
+        suddenRatio,
+        effApproachMs,
+        isClassic
+      );
+    }
+
     // 5b. 繪製「MV 破牆立交橋」跨螢幕飛越音符（跳過軌道 clip()，於中央 MV 上方繪製金色音符與 4 段霓虹殘影）
     if (bridgeNotes.length > 0 && crossOrigins) {
       this.drawCrossBridgeNotes(
@@ -1475,6 +1496,11 @@ export class CanvasRenderer {
     // 9. 2P 協力模式左右分工標記
     if (partyMode === 'coop-2p') {
       this.drawCoopSideBadges(ctx, layout);
+    }
+
+    // 9b. AUTO-SCRATCH 自動轉盤標記（於轉盤軌頂部與判定線旁顯示）
+    if (engine.autoScratch && engine.chart.keyMode === '5k+s') {
+      this.drawAutoScratchIndicator(ctx, layout, suddenRatio);
     }
 
     // 10. 幽靈戰書即時分差（領先綠 / 落後紅）
@@ -2337,6 +2363,95 @@ export class CanvasRenderer {
   }
 
   /**
+   * 經典 BM98 / IIDX SUDDEN+ 上方軌道遮蔽簾幕（零每幀漸層分配，含即時綠數字視讀毫秒標示）
+   */
+  private drawSuddenPlusCurtain(
+    ctx: CanvasRenderingContext2D,
+    groups: readonly { x: number; w: number }[],
+    trackTop: number,
+    trackHeight: number,
+    suddenRatio: number,
+    effectiveApproachMs: number,
+    isClassic: boolean
+  ): void {
+    const coverH = Math.max(18, Math.round(trackHeight * suddenRatio));
+    const bottomY = trackTop + coverH;
+    const pct = Math.round(suddenRatio * 100);
+
+    ctx.save();
+    for (let gi = 0; gi < groups.length; gi++) {
+      const grp = groups[gi];
+      const cx = grp.x + 1;
+      const cw = Math.max(8, grp.w - 2);
+
+      // 主金屬遮蔽門板
+      ctx.fillStyle = isClassic ? 'rgba(4, 8, 16, 0.96)' : 'rgba(6, 11, 24, 0.94)';
+      ctx.fillRect(cx, trackTop + 1, cw, Math.max(0, coverH - 1));
+
+      // 橫向機械百葉條紋（每 10px 一道微光橫紋，零路徑開銷）
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.07)';
+      for (let sy = trackTop + 6; sy < bottomY - 12; sy += 10) {
+        ctx.fillRect(cx + 2, sy, Math.max(0, cw - 4), 2);
+      }
+
+      // 下緣霓虹鎖定門條
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.22)';
+      ctx.fillRect(cx, bottomY - 5, cw, 5);
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(cx, bottomY - 2, cw, 2);
+
+      // 招牌 IIDX 綠數字視讀資訊（僅在主組或足夠寬度時顯示文字，避免窄軌擠爆）
+      if (cw >= 78 && coverH >= 24) {
+        const label =
+          cw >= 140
+            ? `SUD+ ${pct}% • ${effectiveApproachMs}ms`
+            : `${pct}% • ${effectiveApproachMs}ms`;
+        ctx.font = '800 10px Orbitron, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = '#4ade80';
+        ctx.fillText(label, cx + cw / 2, bottomY - 5);
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 5K+S AUTO-SCRATCH 自動轉盤狀態指示徽章
+   */
+  private drawAutoScratchIndicator(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    suddenRatio: number
+  ): void {
+    const scratchLane = layout.lanes.find((l) => l.isScratch);
+    if (!scratchLane) return;
+
+    const trackHeight = Math.max(40, layout.judgeY - layout.trackTop);
+    const badgeY =
+      suddenRatio > 0
+        ? Math.min(layout.judgeY - 28, layout.trackTop + Math.round(trackHeight * suddenRatio) + 6)
+        : layout.trackTop + 8;
+    const bw = Math.max(36, Math.min(scratchLane.width - 4, 54));
+    const bx = scratchLane.x + (scratchLane.width - bw) / 2;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.22)';
+    this.roundRect(ctx, bx, badgeY, bw, 17, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 9px Orbitron, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('AUTO', bx + bw / 2, badgeY + 9);
+    ctx.restore();
+  }
+
+  /**
    * 2P 協力模式左右分工提示標記
    */
   private drawCoopSideBadges(ctx: CanvasRenderingContext2D, layout: LayoutMetrics): void {
@@ -2982,6 +3097,27 @@ export class CanvasRenderer {
       if (isMissed) ctx.globalAlpha = 1;
     }
     ctx.restore();
+
+    // 5a. Versus 雙人模式同樣套用 Sudden+ 簾幕（若玩家有開啟）
+    const suddenRatio = clampSuddenPlusRatio(settings.suddenPlusRatio);
+    if (suddenRatio > 0) {
+      const mobileSettings = settings as MobileCanvasSettings;
+      const effApproachMs = computeEffectiveApproachMs(
+        trackHeight,
+        settings.hiSpeed,
+        mobileSettings.normalizeHiSpeed,
+        suddenRatio
+      );
+      this.drawSuddenPlusCurtain(
+        ctx,
+        [grp],
+        trackTop,
+        trackHeight,
+        suddenRatio,
+        effApproachMs,
+        false
+      );
+    }
 
     // 6. 底部 4K 按鍵盤
     const deckTop = judgeY + 3;

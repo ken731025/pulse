@@ -1,4 +1,5 @@
 import type { StoredCustomChart } from '../types/chart';
+import { clampSuddenPlusRatio } from '../engine/ChartModifiers';
 import { clampOffsetMs } from '../engine/OffsetDiagnostics';
 import {
   DEFAULT_SETTINGS,
@@ -104,6 +105,21 @@ export function loadSettings(): PlayerSettings {
         ? Math.max(0, Math.min(90, parsed.judgeLineOffsetPx))
         : DEFAULT_SETTINGS.judgeLineOffsetPx;
 
+    const normalizedLaneMod: PlayerSettings['laneMod'] =
+      parsed.laneMod === 'off' ||
+      parsed.laneMod === 'mirror' ||
+      parsed.laneMod === 'random' ||
+      parsed.laneMod === 's-random'
+        ? parsed.laneMod
+        : DEFAULT_SETTINGS.laneMod;
+
+    const normalizedSuddenPlusRatio = clampSuddenPlusRatio(parsed.suddenPlusRatio);
+
+    const normalizedAutoScratch =
+      typeof parsed.autoScratch === 'boolean'
+        ? parsed.autoScratch
+        : DEFAULT_SETTINGS.autoScratch;
+
     const merged: PlayerSettings = {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -150,6 +166,9 @@ export function loadSettings(): PlayerSettings {
         typeof parsed.hapticsEnabled === 'boolean'
           ? parsed.hapticsEnabled
           : DEFAULT_SETTINGS.hapticsEnabled,
+      laneMod: normalizedLaneMod,
+      suddenPlusRatio: normalizedSuddenPlusRatio,
+      autoScratch: normalizedAutoScratch,
       keyBindings: {
         '5k+s': {
           ...DEFAULT_SETTINGS.keyBindings['5k+s'],

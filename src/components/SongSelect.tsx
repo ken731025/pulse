@@ -27,6 +27,11 @@ import {
 import { sharedAudioEngine } from '../audio/AudioEngine';
 import { generateChartFromAudioBuffer } from '../audio/AutoChartGenerator';
 import { createCustomYouTubeChart, extractYouTubeVideoId } from '../audio/YouTubeTracks';
+import {
+  clampSuddenPlusRatio,
+  computeEffectiveApproachMs,
+  formatActiveModBadges,
+} from '../engine/ChartModifiers';
 import { TurntableController } from '../input/TurntableController';
 import {
   extractFilesFromDataTransfer,
@@ -40,6 +45,7 @@ import {
   type BestRecord,
   type GaugeMode,
   type HarmonicInstrument,
+  type LaneMod,
   type PartyMode,
   type PlayerSettings,
 } from '../types/game';
@@ -1191,6 +1197,222 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* 🎛️ BM98 經典 MOD RACK（Random / Mirror / S-Random / Sudden+ / Auto-Scratch） */}
+              {(() => {
+                const curLaneMod: LaneMod = settings.laneMod ?? 'off';
+                const curSudden = clampSuddenPlusRatio(settings.suddenPlusRatio);
+                const curAutoScratch = Boolean(settings.autoScratch);
+                const modBadges = formatActiveModBadges({
+                  laneMod: curLaneMod,
+                  suddenPlusRatio: curSudden,
+                  autoScratch: curAutoScratch,
+                });
+                const hasAnyMod = modBadges.length > 0;
+                const approachMs = computeEffectiveApproachMs(
+                  540,
+                  settings.hiSpeed,
+                  settings.normalizeHiSpeed,
+                  curSudden
+                );
+
+                return (
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 14,
+                      background: 'rgba(7,11,22,0.76)',
+                      border: `1px solid ${
+                        hasAnyMod ? 'rgba(74, 222, 128, 0.48)' : 'rgba(56, 189, 248, 0.22)'
+                      }`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 9,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: '#bbf7d0',
+                          fontWeight: 700,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <Disc3 size={14} color="#4ade80" />
+                        BM98 經典 MOD RACK
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        {modBadges.map((tag) => (
+                          <span
+                            key={tag}
+                            className="badge font-display"
+                            style={{
+                              fontSize: 10,
+                              padding: '2px 7px',
+                              background: tag.startsWith('SUD+')
+                                ? 'rgba(74,222,128,0.2)'
+                                : tag === 'AUTO-S'
+                                ? 'rgba(250,204,21,0.22)'
+                                : 'rgba(168,85,247,0.24)',
+                              color: tag.startsWith('SUD+')
+                                ? '#4ade80'
+                                : tag === 'AUTO-S'
+                                ? '#fde047'
+                                : '#e9d5ff',
+                            }}
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                        {hasAnyMod && (
+                          <button
+                            type="button"
+                            className="neon-btn neon-btn-ghost"
+                            style={{ padding: '2px 7px', fontSize: 10 }}
+                            onClick={() =>
+                              onUpdateSettings({
+                                ...settings,
+                                laneMod: 'off',
+                                suddenPlusRatio: 0,
+                                autoScratch: false,
+                              })
+                            }
+                          >
+                            全部關閉
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 軌道洗牌 / 鏡像 */}
+                    <div>
+                      <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 4 }}>
+                        譜面軌道配置（5K+S 轉盤固定不動，僅重排 5 鍵）
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+                        {(
+                          [
+                            ['off', 'OFF', '原譜', '#94a3b8'],
+                            ['mirror', 'MIRROR', '左右鏡像', '#38bdf8'],
+                            ['random', 'RANDOM', '軌道洗牌', '#c084fc'],
+                            ['s-random', 'S-RAN', '逐音亂打', '#f43f5e'],
+                          ] as [LaneMod, string, string, string][]
+                        ).map(([modVal, title, sub, accent]) => {
+                          const active = curLaneMod === modVal;
+                          return (
+                            <button
+                              key={modVal}
+                              type="button"
+                              onClick={() => onUpdateSettings({ ...settings, laneMod: modVal })}
+                              style={{
+                                padding: '6px 4px',
+                                borderRadius: 8,
+                                border: `1.5px solid ${active ? accent : 'rgba(148,163,184,0.2)'}`,
+                                background: active ? `${accent}24` : 'rgba(15,23,42,0.7)',
+                                color: active ? '#fff' : '#94a3b8',
+                                cursor: 'pointer',
+                                textAlign: 'center',
+                                transition: 'all 0.14s ease',
+                              }}
+                            >
+                              <div className="font-display" style={{ fontSize: 10.5, fontWeight: 700, color: active ? accent : '#cbd5e1' }}>
+                                {title}
+                              </div>
+                              <div style={{ fontSize: 9.5, marginTop: 1, opacity: 0.9 }}>{sub}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* SUDDEN+ 上方簾幕 */}
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, marginBottom: 4 }}>
+                        <span style={{ color: '#cbd5e1' }}>SUDDEN+ 上方簾幕（遊戲中熱鍵 [ / ]）</span>
+                        <span className="font-display" style={{ color: '#4ade80', fontWeight: 700 }}>
+                          {Math.round(curSudden * 100)}% • {approachMs}ms
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="range"
+                          className="slider-neon"
+                          style={{ flex: 1 }}
+                          min={0}
+                          max={65}
+                          step={5}
+                          value={Math.round(curSudden * 100)}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              ...settings,
+                              suddenPlusRatio: clampSuddenPlusRatio(parseInt(e.target.value, 10) / 100),
+                            })
+                          }
+                        />
+                        <div className="pill-toggle">
+                          {[0, 0.25, 0.4].map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              style={{ padding: '3px 7px', fontSize: 10 }}
+                              className={Math.abs(curSudden - r) < 0.01 ? 'active' : ''}
+                              onClick={() => onUpdateSettings({ ...settings, suddenPlusRatio: r })}
+                            >
+                              {r === 0 ? 'OFF' : `${Math.round(r * 100)}%`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* AUTO-SCRATCH 自動轉盤 */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ ...settings, autoScratch: !curAutoScratch })
+                      }
+                      style={{
+                        padding: '7px 10px',
+                        borderRadius: 9,
+                        border: `1.5px solid ${curAutoScratch ? '#facc15' : 'rgba(148,163,184,0.22)'}`,
+                        background: curAutoScratch
+                          ? 'rgba(250, 204, 21, 0.16)'
+                          : 'rgba(15, 23, 42, 0.68)',
+                        color: curAutoScratch ? '#fef08a' : '#cbd5e1',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div>
+                        <div className="font-display" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                          AUTO-SCRATCH 自動轉盤（5K+S 專用）
+                        </div>
+                        <div style={{ fontSize: 10, color: curAutoScratch ? '#fde68a' : '#94a3b8', marginTop: 1 }}>
+                          紅碟自動精準搓盤、專心練 5 鍵（標記為 ASSIST，不覆寫正式 PB）
+                        </div>
+                      </div>
+                      <span
+                        className="font-display"
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 800,
+                          color: curAutoScratch ? '#facc15' : '#64748b',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {curAutoScratch ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()}
 
               {/* ✨ 驚喜玩法模式快捷區 */}
               <div
