@@ -568,15 +568,15 @@ select {
   }
 }
 
-/* Keep all seven lobby actions balanced in two rows (3 + 4) on small screens. */
+/* Keep all five lobby actions balanced in two rows (3 + 2) on small screens. */
 @media (max-width: 660px) {
   .song-select-actions {
     display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 
   .song-select-actions > button {
-    grid-column: span 4;
+    grid-column: span 2;
   }
 
   .song-select-actions > button:nth-child(n+4) {
@@ -584,7 +584,7 @@ select {
   }
 
   .song-select-actions .neon-btn {
-    padding-inline: 3px !important;
+    padding-inline: 4px !important;
   }
 }
 

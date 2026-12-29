@@ -4,6 +4,7 @@ import { clampOffsetMs } from '../engine/OffsetDiagnostics';
 import { getNoteSkin } from '../engine/NoteSkins';
 import { getLaneSkin } from '../engine/LaneSkins';
 import { getHitEffect, getHitIntensity } from '../engine/HitEffects';
+import { clampLaneOpacity, clampPatternOpacity } from '../engine/ThemePresets';
 import {
   DEFAULT_SETTINGS,
   type BestRecord,
@@ -133,6 +134,12 @@ export function loadSettings(): PlayerSettings {
       trackStyle: normalizedTrackStyle,
       noteSkin: getNoteSkin(parsed.noteSkin).id,
       laneSkin: getLaneSkin(parsed.laneSkin).id,
+      laneOpacity: clampLaneOpacity(parsed.laneOpacity),
+      lanePatternOpacity: clampPatternOpacity(parsed.lanePatternOpacity),
+      showTimingBar:
+        typeof parsed.showTimingBar === 'boolean'
+          ? parsed.showTimingBar
+          : DEFAULT_SETTINGS.showTimingBar,
       hitEffect: getHitEffect(parsed.hitEffect).id,
       hitIntensity: getHitIntensity(parsed.hitIntensity),
       scratchSide: normalizedScratchSide,

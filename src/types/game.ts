@@ -76,10 +76,12 @@ export interface PlayerSettings {
   scratchSide: ScratchSide; // 轉盤位置（right: 經典 BM98 右側轉盤 / left: IIDX 左側轉盤）
   laneWidthScale: number;   // 軌道與按鍵寬度倍率 (0.7 ~ 1.4)
   laneOpacity: number;      // 0.35 ~ 0.95
+  lanePatternOpacity: number; // 0 ~ 1 軌道背景花紋濃度
   gaugeMode: GaugeMode;
   judgePreset: JudgeTimingPreset; // 'relaxed' (±50ms PERFECT) | 'arcade' (±22ms)
   survivalMissLimit: number; // SURVIVAL 模式容許失誤次數 (5 / 10 / 15 / 20)
   showFastSlow: boolean;
+  showTimingBar: boolean;   // 判定線附近即時 FAST/SLOW 誤差條
   keyBindings: KeyBindings;
   playerName: string;
   partyMode: PartyMode;
@@ -136,10 +138,12 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   scratchSide: 'right',
   laneWidthScale: 1.0,
   laneOpacity: 0.78,
+  lanePatternOpacity: 1.0,
   gaugeMode: 'bm98-normal',
   judgePreset: 'relaxed',
   survivalMissLimit: 15,
   showFastSlow: true,
+  showTimingBar: true,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
   playerName: 'PLAYER',
   partyMode: 'solo',

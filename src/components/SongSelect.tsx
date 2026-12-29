@@ -49,9 +49,7 @@ import {
   type PartyMode,
   type PlayerSettings,
 } from '../types/game';
-import { NoteSkinPicker } from './NoteSkinPicker';
-import { LaneSkinPicker } from './LaneSkinPicker';
-import { HitEffectPicker } from './HitEffectPicker';
+import { AppearanceStudio } from './AppearanceStudio';
 
 export interface MysteryDisplayInfo {
   chartId: string;
@@ -352,9 +350,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               ? ` 延遲 ${settings.offsetMs > 0 ? `+${settings.offsetMs}` : settings.offsetMs}ms`
               : ' 延遲校正'}
           </button>
-          <NoteSkinPicker compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
-          <LaneSkinPicker compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
-          <HitEffectPicker compact settings={settings} onChange={onUpdateSettings} />
+          <AppearanceStudio compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
           <button
             className="neon-btn song-settings-button"
             style={{ padding: '8px 14px', fontSize: 13 }}

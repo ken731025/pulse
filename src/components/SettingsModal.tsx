@@ -34,9 +34,8 @@ import {
   type ScratchSide,
   type TrackStyle,
 } from '../types/game';
-import { NoteSkinPicker } from './NoteSkinPicker';
-import { LaneSkinPicker } from './LaneSkinPicker';
-import { HitEffectPicker } from './HitEffectPicker';
+import { AppearanceStudio } from './AppearanceStudio';
+import { clampPatternOpacity } from '../engine/ThemePresets';
 
 interface SettingsModalProps {
   settings: PlayerSettings;
@@ -148,9 +147,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Volume2 size={16} /> 視覺與音訊同步
             </div>
 
-            <NoteSkinPicker settings={settings} onChange={onChange} />
-            <LaneSkinPicker settings={settings} onChange={onChange} />
-            <HitEffectPicker settings={settings} onChange={onChange} />
+            <AppearanceStudio settings={settings} onChange={onChange} />
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 10px',
+                borderRadius: 10,
+                background: 'rgba(15,23,42,0.7)',
+                border: '1px solid rgba(148,163,184,0.2)',
+                fontSize: 12.5,
+              }}
+            >
+              <span>即時誤差條（FAST / SLOW Timing Bar）</span>
+              <button
+                type="button"
+                className={`neon-btn ${settings.showTimingBar !== false ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                style={{ padding: '4px 12px', fontSize: 11.5 }}
+                onClick={() => update('showTimingBar', settings.showTimingBar === false)}
+              >
+                {settings.showTimingBar !== false ? '顯示中' : '已關閉'}
+              </button>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                <span>軌道背景花紋濃度</span>
+                <strong className="font-display" style={{ color: '#67e8f9' }}>
+                  {Math.round(clampPatternOpacity(settings.lanePatternOpacity) * 100)}%
+                </strong>
+              </div>
+              <input
+                type="range"
+                className="slider-neon"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(clampPatternOpacity(settings.lanePatternOpacity) * 100)}
+                onChange={(e) =>
+                  update('lanePatternOpacity', clampPatternOpacity(parseInt(e.target.value, 10) / 100))
+                }
+              />
+            </div>
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginBottom: 6 }}>

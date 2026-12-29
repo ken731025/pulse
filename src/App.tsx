@@ -1,16 +1,25 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Bomb, Play, ShieldAlert, X } from 'lucide-react';
 import { sharedAudioEngine } from './audio/AudioEngine';
 import { getJ219Charts } from './audio/J219Chart';
 import { getBuiltinDemoCharts } from './audio/SynthDemoTracks';
 import { loadYouTubeIframeApi } from './audio/YouTubeClock';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
-import { ChartEditor } from './components/ChartEditor';
 import { GameplayScreen } from './components/GameplayScreen';
-import { OffsetCalibratorModal } from './components/OffsetCalibratorModal';
-import { ResultScreen } from './components/ResultScreen';
-import { SettingsModal } from './components/SettingsModal';
 import { SongSelect, type MysteryDisplayInfo } from './components/SongSelect';
+
+const ChartEditor = lazy(() =>
+  import('./components/ChartEditor').then((m) => ({ default: m.ChartEditor }))
+);
+const OffsetCalibratorModal = lazy(() =>
+  import('./components/OffsetCalibratorModal').then((m) => ({ default: m.OffsetCalibratorModal }))
+);
+const ResultScreen = lazy(() =>
+  import('./components/ResultScreen').then((m) => ({ default: m.ResultScreen }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
 import {
   decodeGhostChallenge,
   decodeMysteryBomb,
@@ -321,36 +330,38 @@ export const App: React.FC = () => {
         />
       )}
 
-      {view === 'result' && lastResult && (
-        <ResultScreen
-          result={lastResult}
-          bestRecord={records[lastResult.chartId]}
-          playerName={settings.playerName}
-          currentOffsetMs={settings.offsetMs}
-          onApplyOffsetMs={(nextOffset) =>
-            handleUpdateSettings({ ...settings, offsetMs: nextOffset })
-          }
-          onOpenOffsetCalibrator={() => setCalibratorOpen(true)}
-          onUpdatePlayerName={(name) =>
-            handleUpdateSettings({ ...settings, playerName: name })
-          }
-          activeGhost={activeGhost}
-          onRetry={() => {
-            if (activeChart) handleStartPlay(activeChart, 0, false);
-          }}
-          onBackToSelect={() => setView(returnToEditor ? 'editor' : 'select')}
-        />
-      )}
+      <Suspense fallback={null}>
+        {view === 'result' && lastResult && (
+          <ResultScreen
+            result={lastResult}
+            bestRecord={records[lastResult.chartId]}
+            playerName={settings.playerName}
+            currentOffsetMs={settings.offsetMs}
+            onApplyOffsetMs={(nextOffset) =>
+              handleUpdateSettings({ ...settings, offsetMs: nextOffset })
+            }
+            onOpenOffsetCalibrator={() => setCalibratorOpen(true)}
+            onUpdatePlayerName={(name) =>
+              handleUpdateSettings({ ...settings, playerName: name })
+            }
+            activeGhost={activeGhost}
+            onRetry={() => {
+              if (activeChart) handleStartPlay(activeChart, 0, false);
+            }}
+            onBackToSelect={() => setView(returnToEditor ? 'editor' : 'select')}
+          />
+        )}
 
-      {view === 'editor' && activeChart && (
-        <ChartEditor
-          initialChart={activeChart}
-          settings={settings}
-          onSaveChart={handleSaveCustomChart}
-          onTestPlay={(chart, startMs) => handleStartPlay(chart, startMs, true)}
-          onBack={() => setView('select')}
-        />
-      )}
+        {view === 'editor' && activeChart && (
+          <ChartEditor
+            initialChart={activeChart}
+            settings={settings}
+            onSaveChart={handleSaveCustomChart}
+            onTestPlay={(chart, startMs) => handleStartPlay(chart, startMs, true)}
+            onBack={() => setView('select')}
+          />
+        )}
+      </Suspense>
 
       {/* #4 收到神秘毒譜盲盒挑戰卡片（按 START 瞬間才揭曉真實 MV 與歌名） */}
       {pendingBombModal && (
@@ -494,25 +505,27 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          onChange={handleUpdateSettings}
-          onOpenOffsetCalibrator={() => {
-            setSettingsOpen(false);
-            setCalibratorOpen(true);
-          }}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsModal
+            settings={settings}
+            onChange={handleUpdateSettings}
+            onOpenOffsetCalibrator={() => {
+              setSettingsOpen(false);
+              setCalibratorOpen(true);
+            }}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
 
-      {calibratorOpen && (
-        <OffsetCalibratorModal
-          settings={settings}
-          onChange={handleUpdateSettings}
-          onClose={() => setCalibratorOpen(false)}
-        />
-      )}
+        {calibratorOpen && (
+          <OffsetCalibratorModal
+            settings={settings}
+            onChange={handleUpdateSettings}
+            onClose={() => setCalibratorOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

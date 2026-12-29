@@ -73,12 +73,26 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   const rankMeta = RANK_STYLE[result.rank] ?? RANK_STYLE.F;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // 每次進入結算頁都從最頂端開始顯示分數與評級
+  // 每次進入結算頁都從最頂端開始顯示分數與評級；並支援按 R 快速重開本曲
   useEffect(() => {
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
   }, [result.playedAt, result.chartId]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyR' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      e.preventDefault();
+      onRetry();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onRetry]);
   const roast = useMemo(() => getRoastTitle(result), [result]);
   // 鎖定進入結算時的原始 Offset，避免套用建議值後重複疊加計算
   const [playedOffsetMs] = useState<number>(currentOffsetMs);
@@ -1133,7 +1147,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             <Home size={16} /> 返回選歌大廳
           </button>
           <button className="neon-btn neon-btn-primary" onClick={onRetry}>
-            <RotateCcw size={16} /> 再挑戰一次
+            <RotateCcw size={16} /> 再挑戰一次 (R)
           </button>
         </div>
       </div>

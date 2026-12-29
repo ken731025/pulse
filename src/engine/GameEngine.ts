@@ -111,6 +111,12 @@ export class GameEngine {
     return this.hitHistory[(this.nextHit - 1 - offset + HIT_HISTORY_SIZE) % HIT_HISTORY_SIZE];
   }
 
+  /** Returns the most recent N non-POOR hit deltas in ms for the live timing bar (oldest → newest). */
+  public getRecentTimingDeltas(maxCount = 20): number[] {
+    const start = Math.max(0, this.hitDeltas.length - maxCount);
+    return this.hitDeltas.slice(start);
+  }
+
   /** 最近一次 update() 期間產生的自動判定（漏判 POOR / 長押自然收尾 P-GREAT / 自動轉盤 P-GREAT），每幀復用零 GC */
   public readonly autoJudgeEvents: AutoJudgeEvent[] = [];
   public lanePressed: boolean[];

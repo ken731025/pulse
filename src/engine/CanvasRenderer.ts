@@ -1,8 +1,6 @@
 import type { KeyMode, LayoutMode } from '../types/chart';
 import {
-  formatKeyCode,
   type JudgeGrade,
-  type KeyBindings,
   type PlayerSettings,
   type ResolvedTrackStyle,
   type ScratchSide,
@@ -18,6 +16,12 @@ import { NotePainter } from './NotePainter';
 import { getNoteSkin } from './NoteSkins';
 import { drawLaneGroupSurface, drawLaneJudgeBar } from './LanePainter';
 import { getLaneSkin, type LaneSkin } from './LaneSkins';
+import {
+  drawClassicKeyDeck,
+  drawLiveTimingBar,
+  drawTouchKeyDeck,
+  drawVersusKeyCap,
+} from './CanvasKeyDeck';
 import { HitEffectPainter } from './HitEffectPainter';
 import { getHitEffect } from './HitEffects';
 
@@ -325,12 +329,13 @@ export class CanvasRenderer {
     layout: LayoutMetrics,
     laneOpacity: number,
     isClassic: boolean,
-    laneSkin: LaneSkin
+    laneSkin: LaneSkin,
+    patternOpacity: number
   ): StaticGroupCache[] | null {
     if (typeof document === 'undefined') return null;
     const trackHeight = Math.max(40, layout.judgeY - layout.trackTop);
     const totalH = trackHeight + layout.keyDeckHeight;
-    const layerKey = `${this.cachedLayoutKey}:${laneOpacity.toFixed(2)}:${isClassic ? 1 : 0}:${laneSkin.id}`;
+    const layerKey = `${this.cachedLayoutKey}:${laneOpacity.toFixed(2)}:${isClassic ? 1 : 0}:${laneSkin.id}:${patternOpacity.toFixed(2)}`;
     if (layerKey === this.staticLayerKey && this.staticGroupCaches.length === layout.groups.length) {
       return this.staticGroupCaches;
     }
@@ -361,7 +366,8 @@ export class CanvasRenderer {
         trackHeight,
         totalH,
         laneOpacity,
-        isClassic
+        isClassic,
+        patternOpacity
       );
 
       caches.push({ key: layerKey, canvas: c, x: ox, y: oy, w: cw, h: ch });
@@ -379,7 +385,8 @@ export class CanvasRenderer {
     trackTop: number,
     trackHeight: number,
     totalH: number,
-    laneOpacity: number
+    laneOpacity: number,
+    patternOpacity: number
   ): StaticGroupCache | null {
     if (typeof document === 'undefined') return null;
     const hit = this.versusStaticCaches.get(cacheKey);
@@ -397,7 +404,18 @@ export class CanvasRenderer {
     const ox = grp.x - pad;
     const oy = trackTop - pad;
     gctx.translate(-ox, -oy);
-    drawLaneGroupSurface(gctx, laneSkin, grp, lanes, trackTop, trackHeight, totalH, laneOpacity, false);
+    drawLaneGroupSurface(
+      gctx,
+      laneSkin,
+      grp,
+      lanes,
+      trackTop,
+      trackHeight,
+      totalH,
+      laneOpacity,
+      false,
+      patternOpacity
+    );
 
     if (this.versusStaticCaches.size > 8) this.versusStaticCaches.clear();
     const entry: StaticGroupCache = { key: cacheKey, canvas: c, x: ox, y: oy, w: cw, h: ch };
@@ -1104,7 +1122,14 @@ export class CanvasRenderer {
     }
 
     // 1. 繪製軌道靜態背板、外框與分隔線（優先使用離屏快取貼圖，每組僅 1 次 drawImage）
-    const staticCaches = this.ensureStaticGroupCaches(layout, settings.laneOpacity, isClassic, laneSkin);
+    const patternOpacity = settings.lanePatternOpacity ?? 1;
+    const staticCaches = this.ensureStaticGroupCaches(
+      layout,
+      settings.laneOpacity,
+      isClassic,
+      laneSkin,
+      patternOpacity
+    );
     if (staticCaches) {
       for (let gi = 0; gi < staticCaches.length; gi++) {
         const sc = staticCaches[gi];
@@ -1121,7 +1146,8 @@ export class CanvasRenderer {
           trackHeight,
           grpTotalH,
           settings.laneOpacity,
-          isClassic
+          isClassic,
+          patternOpacity
         );
       }
     }
@@ -1344,11 +1370,46 @@ export class CanvasRenderer {
       this.drawDropHitEffects(ctx, layout, laneMap, dropState, width, height);
     }
 
-    // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座
+    // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座（連動軌道皮膚）
     if (isClassic) {
-      this.drawClassicBm98KeyDeck(ctx, layout, engine, settings.keyBindings, visualNowMs);
+      drawClassicKeyDeck(
+        ctx,
+        layout,
+        engine,
+        settings.keyBindings,
+        visualNowMs,
+        laneSkin,
+        (deckTop, deckH) => {
+          const panelKey = `${deckTop}:${deckH}`;
+          if (this.cachedPanelGradKey !== panelKey || !this.cachedPanelGrad) {
+            const pg = ctx.createLinearGradient(0, deckTop, 0, deckTop + deckH);
+            pg.addColorStop(0, '#cbd5e1');
+            pg.addColorStop(0.18, '#94a3b8');
+            pg.addColorStop(0.72, '#64748b');
+            pg.addColorStop(1, '#334155');
+            this.cachedPanelGradKey = panelKey;
+            this.cachedPanelGrad = pg;
+          }
+          return this.cachedPanelGrad;
+        }
+      );
     } else {
-      this.drawKeyDeck(ctx, layout, engine, visualNowMs);
+      drawTouchKeyDeck(ctx, layout, engine, visualNowMs, laneSkin);
+    }
+
+    // 7. 即時 FAST / SLOW 誤差條（Timing Bar）
+    if (settings.showTimingBar !== false) {
+      const deltas = engine.getRecentTimingDeltas(20);
+      if (deltas.length > 0) {
+        const tbCx =
+          layout.isPortraitMobile || settings.hideVideo || settings.layoutMode === 'classic-left'
+            ? layout.groups[0].x + layout.groups[0].w / 2
+            : layout.videoRect.x + layout.videoRect.w / 2;
+        const tbCy = layout.judgeY - 22;
+        const tbW = Math.min(200, Math.max(100, layout.groups[0].w * 0.72));
+        this.addDirtyRect(tbCx - tbW / 2 - 8, tbCy - 16, tbW + 16, 30, width, height);
+        drawLiveTimingBar(ctx, tbCx, tbCy, tbW, deltas, engine.windows.PGREAT, engine.windows.MISS);
+      }
     }
 
     // 8. 繪製判定大字、Combo 與 FAST/SLOW 提示
@@ -1433,461 +1494,6 @@ export class CanvasRenderer {
         : laneSkin.colors.beatLine;
       ctx.lineWidth = 1;
       ctx.stroke();
-    }
-  }
-
-  /**
-   * 經典 BM98 K3.3x 復古街機琴鍵盤面（零 shadowBlur 高速繪製）：
-   * - 銀灰金屬機台面板外殼
-   * - 5K+S 錯位 3 白下 / 2 黑上立體街機琴鍵（4K 採外白下 / 內黑上輕微錯位）
-   * - 高對比金屬銀邊＋電藍環黑膠轉盤
-   * - 底部經典藍色迷你 LED 等化器＋推桿飾板
-   */
-  private drawClassicBm98KeyDeck(
-    ctx: CanvasRenderingContext2D,
-    layout: LayoutMetrics,
-    engine: GameEngine,
-    bindings: KeyBindings,
-    visualNowMs: number
-  ): void {
-    const deckTop = layout.judgeY + 3;
-    const deckH = layout.keyDeckHeight - 5;
-    const eqH = Math.min(22, Math.max(15, Math.round(deckH * 0.23)));
-    const mainH = Math.max(36, deckH - eqH - 4);
-    const labels =
-      engine.chart.keyMode === '5k+s'
-        ? bindings['5k+s'].lanes.map(formatKeyCode)
-        : bindings['4k'].lanes.map(formatKeyCode);
-
-    // 1. 每個群組底部的銀灰街機機台面板 + 迷你 EQ 飾板（快取漸層零每幀分配）
-    const panelKey = `${deckTop}:${deckH}`;
-    if (this.cachedPanelGradKey !== panelKey || !this.cachedPanelGrad) {
-      const pg = ctx.createLinearGradient(0, deckTop, 0, deckTop + deckH);
-      pg.addColorStop(0, '#cbd5e1');
-      pg.addColorStop(0.18, '#94a3b8');
-      pg.addColorStop(0.72, '#64748b');
-      pg.addColorStop(1, '#334155');
-      this.cachedPanelGradKey = panelKey;
-      this.cachedPanelGrad = pg;
-    }
-
-    for (const grp of layout.groups) {
-      const gx = grp.x + 2;
-      const gw = grp.w - 4;
-      ctx.fillStyle = this.cachedPanelGrad;
-      ctx.fillRect(gx, deckTop, gw, deckH);
-
-      // 機殼頂高光與暗槽邊
-      ctx.fillStyle = '#f1f5f9';
-      ctx.fillRect(gx, deckTop, gw, 2);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(gx, deckTop + mainH + 1, gw, 2);
-
-      // 底部迷你藍色 EQ 等化器與小推桿裝飾條
-      const eqTop = deckTop + mainH + 4;
-      const eqInnerH = Math.max(8, eqH - 2);
-      ctx.fillStyle = '#050b18';
-      ctx.fillRect(gx + 3, eqTop, gw - 6, eqInnerH);
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(gx + 3, eqTop, gw - 6, eqInnerH);
-
-      // EQ 藍格動態燈柱（依據目前連擊與時間微微律動）
-      const eqCols = Math.max(6, Math.min(14, Math.floor((gw - 12) / 14)));
-      const cellW = (gw - 12) / eqCols;
-      const activeBoost = engine.lanePressed.some(Boolean) ? 0.28 : 0;
-      const ledH = Math.max(4, eqInnerH - 6);
-      for (let c = 0; c < eqCols; c++) {
-        const wave =
-          0.35 +
-          0.35 * Math.sin(visualNowMs * 0.008 + c * 0.95) +
-          activeBoost;
-        const barH = Math.max(2, Math.min(ledH, Math.round(ledH * wave)));
-        const cx = gx + 6 + c * cellW;
-        ctx.fillStyle = '#1d4ed8';
-        ctx.fillRect(cx + 1, eqTop + 2 + (ledH - barH), Math.max(2, cellW - 3), barH);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(cx + 1, eqTop + 2 + (ledH - barH), Math.max(2, cellW - 3), 2);
-        // 底部小推桿刻度點
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(cx + Math.floor(cellW / 2) - 1, eqTop + eqInnerH - 3, 2, 2);
-      }
-    }
-
-    // 2. 繪製錯位立體街機按鍵與高對比黑膠轉盤
-    const is5k = engine.chart.keyMode === '5k+s';
-    for (const lg of layout.lanes) {
-      const pressed = engine.lanePressed[lg.lane];
-      const label = labels[lg.lane] ?? '';
-
-      if (lg.isScratch) {
-        // 轉盤深色金屬凹槽
-        const boxPad = 3;
-        const bx = lg.x + boxPad;
-        const bw = lg.width - boxPad * 2;
-        const by = deckTop + 3;
-        const bh = mainH - 4;
-        ctx.fillStyle = '#0b1120';
-        ctx.fillRect(bx, by, bw, bh);
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(bx, by, bw, bh);
-
-        const cx = lg.x + lg.width / 2;
-        const cy = by + bh / 2;
-        const radius = Math.max(12, Math.min(bw * 0.45, bh * 0.45));
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(engine.scratchAngle);
-
-        // 外金屬邊框與經典電藍環（按下切亮粉紅/電青）
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.fillStyle = '#090d16';
-        ctx.fill();
-        ctx.lineWidth = pressed ? 3 : 2.2;
-        ctx.strokeStyle = pressed ? '#fb7185' : '#3b82f6';
-        ctx.stroke();
-
-        // 唱片金屬溝槽與雙道高對比反光指針
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(0, -radius * 0.88);
-        ctx.lineTo(0, -radius * 0.24);
-        ctx.strokeStyle = pressed ? '#fda4af' : '#e2e8f0';
-        ctx.lineWidth = 2.6;
-        ctx.stroke();
-
-        // 中心金屬軸
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.24, 0, Math.PI * 2);
-        ctx.fillStyle = pressed ? '#fb7185' : '#cbd5e1';
-        ctx.fill();
-        ctx.restore();
-
-        // 精簡鍵位標籤
-        ctx.fillStyle = pressed ? '#fecdd3' : '#93c5fd';
-        ctx.font = '700 9px Orbitron, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(label, cx, by + bh - 2);
-      } else {
-        // 錯位琴鍵位置計算：
-        // - 5K+S：白鍵 (K1/K3/K5) 在下排，黑鍵/藍軌 (K2/K4) 錯位在上排
-        // - 4K：外白鍵在下排、內藍鍵微錯位在上排
-        const padX = Math.max(2, Math.round(lg.width * 0.08));
-        const kx = lg.x + padX;
-        const kw = Math.max(16, lg.width - padX * 2);
-        const topOffset = lg.isBlueKey ? 3 : Math.round(mainH * (is5k ? 0.34 : 0.2));
-        const kh = lg.isBlueKey
-          ? Math.round(mainH * (is5k ? 0.56 : 0.64))
-          : Math.max(22, mainH - topOffset - 3);
-        const ky = deckTop + topOffset + (pressed ? 2 : 0);
-
-        // 鍵槽暗影底框
-        ctx.fillStyle = '#0f172a';
-        ctx.fillRect(kx - 1, deckTop + topOffset - 1, kw + 2, kh + 3);
-
-        if (lg.isBlueKey) {
-          // 上排黑鍵（對應電藍音符，按下閃亮電光藍）
-          ctx.fillStyle = pressed ? '#38bdf8' : '#1e293b';
-          ctx.fillRect(kx, ky, kw, kh);
-          // 頂高光＋底斜角
-          ctx.fillStyle = pressed ? '#e0f2fe' : '#64748b';
-          ctx.fillRect(kx, ky, kw, 2);
-          ctx.fillStyle = pressed ? '#0284c7' : '#020617';
-          ctx.fillRect(kx, ky + kh - 3, kw, 3);
-          // 內嵌電藍識別細線
-          ctx.fillStyle = pressed ? '#ffffff' : '#3b82f6';
-          ctx.fillRect(kx + 2, ky + 3, kw - 4, 2);
-        } else {
-          // 下排白鍵（經典 BM98 亮白立體鍵帽，按下泛電藍白光）
-          ctx.fillStyle = pressed ? '#bae6fd' : '#f8fafc';
-          ctx.fillRect(kx, ky, kw, kh);
-          // 立體凹面內框
-          ctx.fillStyle = pressed ? '#7dd3fc' : '#e2e8f0';
-          ctx.fillRect(kx + 2, ky + 3, kw - 4, Math.max(4, kh - 8));
-          // 頂白光與底部立體厚度
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(kx, ky, kw, 2);
-          ctx.fillStyle = pressed ? '#38bdf8' : '#94a3b8';
-          ctx.fillRect(kx, ky + kh - 3, kw, 3);
-        }
-
-        // 鍵位小字（清晰不雜亂）
-        ctx.fillStyle = lg.isBlueKey
-          ? pressed
-            ? '#082f49'
-            : '#bae6fd'
-          : '#0f172a';
-        ctx.font = `700 ${kw >= 32 ? 11 : 9}px Orbitron, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(label, kx + kw / 2, ky + kh - Math.max(5, Math.round(kh * 0.2)));
-      }
-    }
-  }
-
-  /**
-   * 觸控寬鍵模式（touch-wide）防拇指遮擋按鍵盤面（全程 0 個 ctx.shadowBlur）：
-   * - 隱藏桌機鍵盤字母，改繪製街機發光紋理鍵帽＋中心圓點／短亮條
-   * - 轉盤繪製「▲ 滑動搓盤 ▼」視覺滑動指示
-   * - 按下與命中時於判定線上方 45~165px 繪製高對比亮環與加亮光柱，拇指蓋住鍵帽仍清晰見回饋
-   */
-  private drawKeyDeck(
-    ctx: CanvasRenderingContext2D,
-    layout: LayoutMetrics,
-    engine: GameEngine,
-    visualNowMs: number
-  ): void {
-    const deckTop = layout.judgeY + 4;
-    const deckH = layout.keyDeckHeight - 6;
-
-    for (const lg of layout.lanes) {
-      const pressed = Boolean(engine.lanePressed[lg.lane]);
-      const sinceFlash = visualNowMs - (engine.laneFlashTime[lg.lane] ?? -9999);
-      const hitFlash = Math.max(0, 1 - sinceFlash / 190);
-      const activeLevel = Math.max(pressed ? 0.85 : 0, hitFlash);
-
-      // 1. 防拇指遮擋上方回饋區（判定線上方 45 ~ 165px：高對比亮環＋加亮光柱，0 shadowBlur）
-      if (activeLevel > 0.02) {
-        const bandBottom = Math.max(layout.trackTop + 4, layout.judgeY - 45);
-        const bandTop = Math.max(layout.trackTop, layout.judgeY - 165);
-        const bandH = bandBottom - bandTop;
-        if (bandH > 6) {
-          const rgb = lg.isScratch
-            ? '251, 113, 133'
-            : lg.isBlueKey
-            ? '56, 189, 248'
-            : '248, 250, 252';
-          const cx = lg.x + lg.width / 2;
-
-          // 加亮雙層光柱（外柔柱＋中央聚光芯）
-          ctx.fillStyle = `rgba(${rgb}, ${(activeLevel * 0.22).toFixed(3)})`;
-          ctx.fillRect(lg.x + 3, bandTop, Math.max(4, lg.width - 6), bandH);
-
-          const coreW = Math.max(4, Math.round(lg.width * 0.34));
-          ctx.fillStyle = `rgba(${rgb}, ${(activeLevel * 0.42).toFixed(3)})`;
-          ctx.fillRect(cx - coreW / 2, bandTop, coreW, bandH);
-
-          // 高對比亮環（常亮按壓環位於 judgeY - 78；命中瞬間額外向上擴散脈衝環）
-          const ringY = Math.max(bandTop + 14, Math.min(bandBottom - 10, layout.judgeY - 78));
-          const ringRx = Math.min(lg.width * 0.36, 26);
-          const ringRy = Math.max(8, ringRx * 0.56);
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.ellipse(cx, ringY, ringRx + 3, ringRy + 2, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(${rgb}, ${(activeLevel * 0.45).toFixed(3)})`;
-          ctx.lineWidth = 4;
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.ellipse(cx, ringY, ringRx, ringRy, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = lg.isScratch
-            ? '#ffe4e6'
-            : lg.isBlueKey
-            ? '#e0f2fe'
-            : '#ffffff';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-
-          // 命中瞬間於判定線上方 60~140px 繪製上升擴散光環與左右準星短線
-          if (hitFlash > 0.05) {
-            const rise = (1 - hitFlash) * 62;
-            const pulseY = Math.max(bandTop + 10, Math.min(bandBottom - 8, layout.judgeY - 64 - rise));
-            const pulseRx = Math.min(lg.width * 0.44, ringRx + (1 - hitFlash) * 12);
-            const pulseRy = Math.max(6, pulseRx * 0.48);
-            ctx.beginPath();
-            ctx.ellipse(cx, pulseY, pulseRx, pulseRy, 0, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(${rgb}, ${(hitFlash * 0.92).toFixed(3)})`;
-            ctx.lineWidth = 2.4;
-            ctx.stroke();
-
-            // 判定線上方 52px 高對比左右回饋短亮條
-            const tickY = Math.max(bandTop + 4, layout.judgeY - 52);
-            const tickW = Math.max(6, Math.round(lg.width * 0.16));
-            ctx.fillStyle = `rgba(${rgb}, ${(hitFlash * 0.95).toFixed(3)})`;
-            ctx.fillRect(lg.x + 3, tickY - 1.5, tickW, 3);
-            ctx.fillRect(lg.x + lg.width - 3 - tickW, tickY - 1.5, tickW, 3);
-          }
-          ctx.restore();
-        }
-      }
-
-      if (lg.isScratch) {
-        // 觸控轉盤底槽（深色抗誤觸凹槽＋上下滑動軌道邊線）
-        const pad = 3;
-        const sx = lg.x + pad;
-        const sw = Math.max(20, lg.width - pad * 2);
-        const sy = deckTop + 1;
-        const sh = Math.max(28, deckH - 3);
-
-        ctx.fillStyle = pressed ? 'rgba(136, 19, 55, 0.55)' : 'rgba(15, 23, 42, 0.72)';
-        this.roundRect(ctx, sx, sy, sw, sh, 8);
-        ctx.fill();
-        ctx.strokeStyle = pressed ? '#fda4af' : 'rgba(244, 63, 94, 0.55)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // 繪製旋轉黑膠轉盤
-        const cx = lg.x + lg.width / 2;
-        const cy = deckTop + deckH * 0.46;
-        const radius = Math.max(12, Math.min(lg.width * 0.34, deckH * 0.32));
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(engine.scratchAngle);
-
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.fillStyle = pressed ? '#4c0519' : '#0f172a';
-        ctx.fill();
-        ctx.lineWidth = pressed ? 3.2 : 2.2;
-        ctx.strokeStyle = pressed ? '#fda4af' : '#f43f5e';
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.68, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(244, 63, 94, 0.48)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(0, -radius * 0.88);
-        ctx.lineTo(0, -radius * 0.25);
-        ctx.strokeStyle = '#fda4af';
-        ctx.lineWidth = 2.8;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(0, 0, radius * 0.22, 0, Math.PI * 2);
-        ctx.fillStyle = pressed ? '#ffe4e6' : '#f43f5e';
-        ctx.fill();
-        ctx.restore();
-
-        // 上下明顯滑動搓盤視覺箭頭與標籤（「▲ 滑動搓盤 ▼」，不顯示桌機鍵盤字母）
-        ctx.save();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = pressed ? '#ffe4e6' : '#fda4af';
-        ctx.font = '800 9px sans-serif';
-        ctx.fillText('▲', cx, sy + 9);
-
-        const pillW = Math.min(sw - 4, Math.max(48, sw - 6));
-        const pillH = 16;
-        const pillX = cx - pillW / 2;
-        const pillY = sy + sh - pillH - 2;
-        ctx.fillStyle = pressed ? 'rgba(244, 63, 94, 0.88)' : 'rgba(2, 6, 23, 0.82)';
-        this.roundRect(ctx, pillX, pillY, pillW, pillH, 4);
-        ctx.fill();
-        ctx.strokeStyle = pressed ? '#ffe4e6' : 'rgba(251, 113, 133, 0.65)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        ctx.fillStyle = pressed ? '#ffffff' : '#fecdd3';
-        const scratchCaption = sw >= 68 ? '▲ 滑動搓盤 ▼' : '▲ 搓盤 ▼';
-        ctx.font = `700 ${sw >= 82 ? 10 : 9}px sans-serif`;
-        ctx.fillText(scratchCaption, cx, pillY + pillH / 2 + 0.5);
-        ctx.restore();
-      } else {
-        // 街機發光紋理鍵帽（隱藏桌機字母，改繪中心圓點＋短亮條，零 shadowBlur）
-        const pad = 3;
-        const kx = lg.x + pad;
-        const kw = Math.max(16, lg.width - pad * 2);
-        const kh = Math.max(24, deckH - 8);
-        const ky = deckTop + (pressed ? 4 : 2);
-
-        if (pressed) {
-          ctx.fillStyle = lg.isBlueKey ? 'rgba(56, 189, 248, 0.36)' : 'rgba(255, 255, 255, 0.32)';
-          ctx.fillRect(kx - 2, ky - 2, kw + 4, kh + 4);
-        }
-
-        // 鍵帽本體
-        ctx.fillStyle = lg.isBlueKey
-          ? pressed
-            ? '#38bdf8'
-            : '#132743'
-          : pressed
-          ? '#f1f5f9'
-          : '#233146';
-        this.roundRect(ctx, kx, ky, kw, kh, 7);
-        ctx.fill();
-
-        // 街機立體頂高光與底緣斜角
-        ctx.fillStyle = pressed
-          ? 'rgba(255, 255, 255, 0.65)'
-          : lg.isBlueKey
-          ? 'rgba(125, 211, 252, 0.35)'
-          : 'rgba(226, 232, 240, 0.25)';
-        ctx.fillRect(kx + 5, ky + 3, Math.max(4, kw - 10), 3);
-
-        ctx.fillStyle = pressed
-          ? lg.isBlueKey
-            ? 'rgba(3, 105, 161, 0.55)'
-            : 'rgba(100, 116, 139, 0.45)'
-          : 'rgba(2, 6, 23, 0.45)';
-        ctx.fillRect(kx + 4, ky + kh - 5, Math.max(4, kw - 8), 3);
-
-        // 細緻防滑橫向紋理線
-        const texColor = pressed
-          ? 'rgba(15, 23, 42, 0.16)'
-          : lg.isBlueKey
-          ? 'rgba(56, 189, 248, 0.14)'
-          : 'rgba(226, 232, 240, 0.11)';
-        ctx.fillStyle = texColor;
-        const texX = kx + Math.max(6, Math.round(kw * 0.16));
-        const texW = Math.max(6, kw - Math.max(6, Math.round(kw * 0.16)) * 2);
-        ctx.fillRect(texX, ky + Math.round(kh * 0.22), texW, 1.5);
-        ctx.fillRect(texX, ky + Math.round(kh * 0.78), texW, 1.5);
-
-        // 鍵帽外描邊
-        ctx.strokeStyle = pressed
-          ? '#ffffff'
-          : lg.isBlueKey
-          ? 'rgba(56, 189, 248, 0.68)'
-          : 'rgba(226, 232, 240, 0.44)';
-        ctx.lineWidth = 1.5;
-        this.roundRect(ctx, kx, ky, kw, kh, 7);
-        ctx.stroke();
-
-        // 中心發光圓點＋短亮條（取代桌機鍵盤字母）
-        const cx = kx + kw / 2;
-        const dotY = ky + Math.round(kh * 0.4);
-        const dotR = pressed ? 4.5 : 3.5;
-
-        if (pressed) {
-          ctx.beginPath();
-          ctx.arc(cx, dotY, dotR + 3.5, 0, Math.PI * 2);
-          ctx.strokeStyle = lg.isBlueKey ? 'rgba(8, 47, 73, 0.45)' : 'rgba(15, 23, 42, 0.35)';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-
-        ctx.beginPath();
-        ctx.arc(cx, dotY, dotR, 0, Math.PI * 2);
-        ctx.fillStyle = pressed
-          ? '#0f172a'
-          : lg.isBlueKey
-          ? '#7dd3fc'
-          : '#f1f5f9';
-        ctx.fill();
-
-        const barW = Math.min(36, Math.max(14, Math.round(kw * 0.42)));
-        const barH = 4;
-        const barY = ky + Math.round(kh * 0.62);
-        ctx.fillStyle = pressed
-          ? '#0f172a'
-          : lg.isBlueKey
-          ? '#38bdf8'
-          : '#cbd5e1';
-        this.roundRect(ctx, cx - barW / 2, barY, barW, barH, 2);
-        ctx.fill();
-      }
     }
   }
 
@@ -2915,7 +2521,8 @@ export class CanvasRenderer {
       ctx.strokeRect(grp.x, trackTop, grp.w, totalH);
       ctx.restore();
     } else {
-      const vKey = `${playerLabel}:${grp.x}:${grp.w}:${trackTop}:${trackHeight}:${totalH}:${settings.laneOpacity.toFixed(2)}:${laneSkin.id}`;
+      const patternOpacity = settings.lanePatternOpacity ?? 1;
+      const vKey = `${playerLabel}:${grp.x}:${grp.w}:${trackTop}:${trackHeight}:${totalH}:${settings.laneOpacity.toFixed(2)}:${laneSkin.id}:${patternOpacity.toFixed(2)}`;
       const cached = this.ensureVersusStaticCache(
         vKey,
         laneSkin,
@@ -2924,12 +2531,24 @@ export class CanvasRenderer {
         trackTop,
         trackHeight,
         totalH,
-        settings.laneOpacity
+        settings.laneOpacity,
+        patternOpacity
       );
       if (cached) {
         ctx.drawImage(cached.canvas, cached.x, cached.y);
       } else {
-        drawLaneGroupSurface(ctx, laneSkin, grp, lanes, trackTop, trackHeight, totalH, settings.laneOpacity, false);
+        drawLaneGroupSurface(
+          ctx,
+          laneSkin,
+          grp,
+          lanes,
+          trackTop,
+          trackHeight,
+          totalH,
+          settings.laneOpacity,
+          false,
+          patternOpacity
+        );
       }
       // Subtle player identity border bar at top edge
       ctx.fillStyle = accentColor;
@@ -3110,38 +2729,22 @@ export class CanvasRenderer {
       );
     }
 
-    // 6. 底部 4K 按鍵盤
+    // 6. 底部 4K 按鍵盤（連動軌道皮膚）
     const deckTop = judgeY + 3;
     const deckH = Math.max(24, keyDeckHeight - 5);
     for (let i = 0; i < lanes.length; i++) {
       const lg = lanes[i];
-      const pressed = Boolean(engine.lanePressed[lg.lane]);
-      const pad = 2.5;
-      const kx = lg.x + pad;
-      const kw = Math.max(8, lg.width - pad * 2);
-      const kh = Math.max(18, deckH - 6);
-      const ky = deckTop + (pressed ? 3 : 1);
-
-      ctx.fillStyle = lg.isBlueKey
-        ? pressed
-          ? accentColor
-          : playerLabel === 'P1'
-          ? '#162c49'
-          : '#3b1022'
-        : pressed
-        ? '#f1f5f9'
-        : '#273549';
-      this.roundRect(ctx, kx, ky, kw, kh, 5);
-      ctx.fill();
-      ctx.strokeStyle = pressed ? '#ffffff' : accentColor;
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      ctx.fillStyle = pressed ? '#0f172a' : '#e2e8f0';
-      ctx.font = `700 ${lg.width >= 60 ? 13 : 11}px Orbitron, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(keyLabels[i] ?? '', kx + kw / 2, ky + kh * 0.58);
+      drawVersusKeyCap(
+        ctx,
+        lg,
+        deckTop,
+        deckH,
+        Boolean(engine.lanePressed[lg.lane]),
+        keyLabels[i] ?? '',
+        playerLabel,
+        accentColor,
+        laneSkin
+      );
     }
 
     // 7. 頂部玩家分數列

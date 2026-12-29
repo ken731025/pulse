@@ -28,7 +28,8 @@ export function drawLaneGroupSurface(
   trackHeight: number,
   totalH: number,
   laneOpacity: number,
-  isClassic: boolean
+  isClassic: boolean,
+  patternOpacity = 1
 ): void {
   const effectiveSkin = skin ?? DEFAULT_LANE_SKIN;
   const c = effectiveSkin.colors;
@@ -61,7 +62,13 @@ export function drawLaneGroupSurface(
     ctx.fillRect(grp.x, trackTop, grp.w, totalH);
 
     // Distinct per-skin procedural art restricted to the note fall area so key decks stay sharp.
-    paintLanePattern(ctx, effectiveSkin.id, c, grp.x + 1, trackTop + 1, grp.w - 2, trackHeight - 1);
+    const patAlpha = Math.max(0, Math.min(1, patternOpacity));
+    if (patAlpha > 0.01) {
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = prevAlpha * patAlpha;
+      paintLanePattern(ctx, effectiveSkin.id, c, grp.x + 1, trackTop + 1, grp.w - 2, trackHeight - 1);
+      ctx.globalAlpha = prevAlpha;
+    }
   }
 
   // Per-lane subtle tint & dividers
@@ -210,7 +217,8 @@ export function drawLaneSample(
   ctx: CanvasRenderingContext2D,
   skin: LaneSkin,
   w: number,
-  h: number
+  h: number,
+  patternOpacity = 1
 ): void {
   const padX = 4;
   const padY = 4;
@@ -226,7 +234,18 @@ export function drawLaneSample(
     { x: gx + colW * 3, width: colW, isScratch: true, isBlueKey: false, side: 'left' },
   ];
   ctx.clearRect(0, 0, w, h);
-  drawLaneGroupSurface(ctx, skin, { x: gx, w: gw, side: 'left' }, lanes, padY, trackH, totalH, 0.94, false);
+  drawLaneGroupSurface(
+    ctx,
+    skin,
+    { x: gx, w: gw, side: 'left' },
+    lanes,
+    padY,
+    trackH,
+    totalH,
+    0.94,
+    false,
+    patternOpacity
+  );
 
   // One tiny measure line for visual rhythm context
   ctx.strokeStyle = skin.colors.measureLine;
