@@ -56,6 +56,7 @@ import {
   type ArcadeCabinetOverlayHandle,
 } from './ArcadeCabinetOverlay';
 import { NoteSkinPicker } from './NoteSkinPicker';
+import { LaneSkinPicker } from './LaneSkinPicker';
 import { HitEffectPicker } from './HitEffectPicker';
 
 interface GameplayScreenProps {
@@ -3225,6 +3226,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             </div>
 
             <NoteSkinPicker settings={settings} keyMode={chart.keyMode} onChange={onUpdateSettings} />
+            <LaneSkinPicker settings={settings} keyMode={chart.keyMode} onChange={onUpdateSettings} />
             <HitEffectPicker settings={settings} onChange={onUpdateSettings} />
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 10, background: 'rgba(15,23,42,0.7)', border: '1px solid rgba(148,163,184,0.2)' }}>

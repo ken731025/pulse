@@ -1,0 +1,87 @@
+.lane-trigger-compact.neon-btn {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: #a5f3fc;
+  background: linear-gradient(115deg, #0284c738, #0f766e28);
+  border-color: #22d3ee66;
+}
+
+.lane-trigger.skin-trigger {
+  background: linear-gradient(120deg, #0c2f4270, #121c33);
+  border-color: #22d3ee66;
+  padding-block: 5px;
+}
+
+.lane-trigger.skin-trigger:hover {
+  border-color: #22d3ee;
+}
+
+.lane-trigger.skin-trigger svg,
+.lane-dialog .skin-header > svg {
+  color: #67e8f9;
+}
+
+.lane-trigger canvas {
+  width: 52px;
+  height: 39px;
+  margin: 0 auto;
+  display: block;
+}
+
+.lane-dialog .skin-tile {
+  padding: 24px 8px 10px;
+  gap: 8px;
+  min-height: 118px;
+  background-image: radial-gradient(ellipse at 50% 55%, #1e324d44, #070c1840 76%);
+}
+
+.lane-dialog .skin-tile canvas {
+  flex: none;
+  width: 96px;
+  height: 68px;
+  max-width: 100%;
+  display: block;
+  border-radius: 5px;
+}
+
+.lane-dialog .skin-tile.is-selected {
+  background: radial-gradient(ellipse at 50% 55%, #133956, #091f34);
+}
+
+.lane-preview-stage {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  background: radial-gradient(ellipse at 50% 45%, #0e1e36, #050914 82%);
+}
+
+.lane-preview-stage canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+}
+
+@media (max-width: 670px), (max-height: 480px) {
+  .lane-dialog .skin-tile {
+    min-height: 98px;
+    padding: 23px 6px 8px;
+    gap: 5px;
+  }
+  .lane-dialog .skin-tile canvas {
+    width: 78px;
+    height: 52px;
+  }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .lane-dialog .skin-tile {
+    min-height: 86px;
+    padding: 22px 4px 7px;
+    gap: 4px;
+  }
+  .lane-dialog .skin-tile canvas {
+    width: 62px;
+    height: 40px;
+  }
+}

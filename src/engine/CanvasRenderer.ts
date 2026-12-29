@@ -16,6 +16,8 @@ import type { DropHitVisualState } from './DropHitController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
 import { NotePainter } from './NotePainter';
 import { getNoteSkin } from './NoteSkins';
+import { drawLaneGroupSurface, drawLaneJudgeBar } from './LanePainter';
+import { getLaneSkin, type LaneSkin } from './LaneSkins';
 import { HitEffectPainter } from './HitEffectPainter';
 import { getHitEffect } from './HitEffects';
 
@@ -199,8 +201,6 @@ interface StaticGroupCache {
 export class CanvasRenderer {
   private notes = new NotePainter();
   private hits = new HitEffectPainter();
-  private cachedBorderGradKey = '';
-  private cachedBorderGrad: CanvasGradient | null = null;
   private cachedPanelGradKey = '';
   private cachedPanelGrad: CanvasGradient | null = null;
 
@@ -219,6 +219,7 @@ export class CanvasRenderer {
   // 靜態軌道背景離屏快取（按群組矩形快取，避免浪費中央影片區記憶體）
   private staticGroupCaches: StaticGroupCache[] = [];
   private staticLayerKey = '';
+  private versusStaticCaches = new Map<string, StaticGroupCache>();
 
   // 判定大字精靈快取（以 drawImage 取代每幀昂貴的粗描邊 strokeText）
   private judgeSprites = new Map<string, HTMLCanvasElement>();
@@ -323,12 +324,13 @@ export class CanvasRenderer {
   private ensureStaticGroupCaches(
     layout: LayoutMetrics,
     laneOpacity: number,
-    isClassic: boolean
+    isClassic: boolean,
+    laneSkin: LaneSkin
   ): StaticGroupCache[] | null {
     if (typeof document === 'undefined') return null;
     const trackHeight = Math.max(40, layout.judgeY - layout.trackTop);
     const totalH = trackHeight + layout.keyDeckHeight;
-    const layerKey = `${this.cachedLayoutKey}:${laneOpacity.toFixed(2)}:${isClassic ? 1 : 0}`;
+    const layerKey = `${this.cachedLayoutKey}:${laneOpacity.toFixed(2)}:${isClassic ? 1 : 0}:${laneSkin.id}`;
     if (layerKey === this.staticLayerKey && this.staticGroupCaches.length === layout.groups.length) {
       return this.staticGroupCaches;
     }
@@ -350,78 +352,57 @@ export class CanvasRenderer {
       const oy = layout.trackTop - pad;
       gctx.translate(-ox, -oy);
 
-      if (isClassic) {
-        gctx.fillStyle = `rgba(2, 4, 8, ${Math.max(0.92, laneOpacity)})`;
-        gctx.fillRect(grp.x, layout.trackTop, grp.w, totalH);
-        gctx.strokeStyle = '#94a3b8';
-        gctx.lineWidth = 2;
-        gctx.strokeRect(grp.x, layout.trackTop, grp.w, totalH);
-        gctx.strokeStyle = '#334155';
-        gctx.lineWidth = 1;
-        gctx.strokeRect(grp.x + 2, layout.trackTop + 2, grp.w - 4, totalH - 4);
-      } else {
-        gctx.fillStyle = `rgba(5, 8, 18, ${laneOpacity})`;
-        gctx.fillRect(grp.x, layout.trackTop, grp.w, totalH);
-
-        const borderBottom = layout.judgeY + layout.keyDeckHeight;
-        const borderKey = `${layout.trackTop}:${borderBottom}`;
-        if (this.cachedBorderGradKey !== borderKey || !this.cachedBorderGrad) {
-          const g = gctx.createLinearGradient(0, layout.trackTop, 0, borderBottom);
-          g.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
-          g.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
-          g.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
-          this.cachedBorderGradKey = borderKey;
-          this.cachedBorderGrad = g;
-        }
-        gctx.strokeStyle = this.cachedBorderGrad;
-        gctx.lineWidth = 2;
-        gctx.strokeRect(grp.x, layout.trackTop, grp.w, totalH);
-      }
-
-      // 繪製所屬此群組的各軌靜態微底色與分隔線
-      for (let i = 0; i < layout.lanes.length; i++) {
-        const lg = layout.lanes[i];
-        if (lg.side !== grp.side) continue;
-        const prevLane = i > 0 ? layout.lanes[i - 1] : null;
-        const sameGroupAsPrev = prevLane !== null && prevLane.side === lg.side;
-
-        if (isClassic) {
-          if (lg.isScratch) {
-            gctx.fillStyle = 'rgba(244, 63, 94, 0.06)';
-            gctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          } else if (lg.isBlueKey) {
-            gctx.fillStyle = 'rgba(37, 99, 235, 0.05)';
-            gctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          }
-        } else {
-          if (lg.isScratch) {
-            gctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
-            gctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          } else if (lg.isBlueKey) {
-            gctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-            gctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          }
-        }
-
-        const isScratchBoundary =
-          isClassic && sameGroupAsPrev && (lg.isScratch || prevLane!.isScratch);
-        gctx.strokeStyle = isScratchBoundary
-          ? 'rgba(148, 163, 184, 0.72)'
-          : isClassic
-          ? 'rgba(186, 200, 218, 0.34)'
-          : 'rgba(148, 163, 184, 0.14)';
-        gctx.lineWidth = isScratchBoundary ? 2 : 1;
-        gctx.beginPath();
-        gctx.moveTo(lg.x, layout.trackTop);
-        gctx.lineTo(lg.x, layout.judgeY);
-        gctx.stroke();
-      }
+      drawLaneGroupSurface(
+        gctx,
+        laneSkin,
+        grp,
+        layout.lanes,
+        layout.trackTop,
+        trackHeight,
+        totalH,
+        laneOpacity,
+        isClassic
+      );
 
       caches.push({ key: layerKey, canvas: c, x: ox, y: oy, w: cw, h: ch });
     }
 
     this.staticGroupCaches = caches;
     return caches;
+  }
+
+  private ensureVersusStaticCache(
+    cacheKey: string,
+    laneSkin: LaneSkin,
+    grp: { x: number; w: number; side: 'left' | 'right' },
+    lanes: LaneGeometry[],
+    trackTop: number,
+    trackHeight: number,
+    totalH: number,
+    laneOpacity: number
+  ): StaticGroupCache | null {
+    if (typeof document === 'undefined') return null;
+    const hit = this.versusStaticCaches.get(cacheKey);
+    if (hit) return hit;
+
+    const pad = 2;
+    const cw = Math.max(1, Math.ceil(grp.w + pad * 2));
+    const ch = Math.max(1, Math.ceil(totalH + pad * 2));
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const gctx = c.getContext('2d');
+    if (!gctx) return null;
+
+    const ox = grp.x - pad;
+    const oy = trackTop - pad;
+    gctx.translate(-ox, -oy);
+    drawLaneGroupSurface(gctx, laneSkin, grp, lanes, trackTop, trackHeight, totalH, laneOpacity, false);
+
+    if (this.versusStaticCaches.size > 8) this.versusStaticCaches.clear();
+    const entry: StaticGroupCache = { key: cacheKey, canvas: c, x: ox, y: oy, w: cw, h: ch };
+    this.versusStaticCaches.set(cacheKey, entry);
+    return entry;
   }
 
   private drawHits(
@@ -1101,6 +1082,7 @@ export class CanvasRenderer {
     this.curDirtyRects.length = 0;
 
     const isClassic = layout.resolvedStyle === 'bm98-classic';
+    const laneSkin = getLaneSkin(settings.laneSkin);
 
     const chronoState: ChronoState = extras?.chronoState ?? 'normal';
     const isOverclock = chronoState === 'overclock';
@@ -1122,7 +1104,7 @@ export class CanvasRenderer {
     }
 
     // 1. 繪製軌道靜態背板、外框與分隔線（優先使用離屏快取貼圖，每組僅 1 次 drawImage）
-    const staticCaches = this.ensureStaticGroupCaches(layout, settings.laneOpacity, isClassic);
+    const staticCaches = this.ensureStaticGroupCaches(layout, settings.laneOpacity, isClassic, laneSkin);
     if (staticCaches) {
       for (let gi = 0; gi < staticCaches.length; gi++) {
         const sc = staticCaches[gi];
@@ -1130,71 +1112,23 @@ export class CanvasRenderer {
       }
     } else {
       for (const grp of layout.groups) {
-        if (isClassic) {
-          ctx.fillStyle = `rgba(2, 4, 8, ${Math.max(0.92, settings.laneOpacity)})`;
-          ctx.fillRect(grp.x, layout.trackTop, grp.w, grpTotalH);
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(grp.x, layout.trackTop, grp.w, grpTotalH);
-          ctx.strokeStyle = '#334155';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(grp.x + 2, layout.trackTop + 2, grp.w - 4, grpTotalH - 4);
-        } else {
-          ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
-          ctx.fillRect(grp.x, layout.trackTop, grp.w, grpTotalH);
-          const borderBottom = layout.judgeY + layout.keyDeckHeight;
-          const borderKey = `${layout.trackTop}:${borderBottom}`;
-          if (this.cachedBorderGradKey !== borderKey || !this.cachedBorderGrad) {
-            const g = ctx.createLinearGradient(0, layout.trackTop, 0, borderBottom);
-            g.addColorStop(0, 'rgba(34, 211, 238, 0.25)');
-            g.addColorStop(0.75, 'rgba(56, 189, 248, 0.8)');
-            g.addColorStop(1, 'rgba(244, 63, 94, 0.85)');
-            this.cachedBorderGradKey = borderKey;
-            this.cachedBorderGrad = g;
-          }
-          ctx.strokeStyle = this.cachedBorderGrad;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(grp.x, layout.trackTop, grp.w, grpTotalH);
-        }
+        drawLaneGroupSurface(
+          ctx,
+          laneSkin,
+          grp,
+          layout.lanes,
+          layout.trackTop,
+          trackHeight,
+          grpTotalH,
+          settings.laneOpacity,
+          isClassic
+        );
       }
     }
 
-    // 2. 繪製按下時的光柱 (Key Beam)；若無離屏快取則一併補畫軌道分隔線
+    // 2. 繪製按下時的光柱 (Key Beam)
     for (let i = 0; i < layout.lanes.length; i++) {
       const lg = layout.lanes[i];
-      if (!staticCaches) {
-        const prevLane = i > 0 ? layout.lanes[i - 1] : null;
-        const sameGroupAsPrev = prevLane !== null && prevLane.side === lg.side;
-        if (isClassic) {
-          if (lg.isScratch) {
-            ctx.fillStyle = 'rgba(244, 63, 94, 0.06)';
-            ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          } else if (lg.isBlueKey) {
-            ctx.fillStyle = 'rgba(37, 99, 235, 0.05)';
-            ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          }
-        } else {
-          if (lg.isScratch) {
-            ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
-            ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          } else if (lg.isBlueKey) {
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-            ctx.fillRect(lg.x, layout.trackTop, lg.width, trackHeight);
-          }
-        }
-        const isScratchBoundary =
-          isClassic && sameGroupAsPrev && (lg.isScratch || prevLane!.isScratch);
-        ctx.strokeStyle = isScratchBoundary
-          ? 'rgba(148, 163, 184, 0.72)'
-          : isClassic
-          ? 'rgba(186, 200, 218, 0.34)'
-          : 'rgba(148, 163, 184, 0.14)';
-        ctx.lineWidth = isScratchBoundary ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(lg.x, layout.trackTop);
-        ctx.lineTo(lg.x, layout.judgeY);
-        ctx.stroke();
-      }
 
       // 按鍵光柱 (Key Beam：3 段純色透明度疊層，零每幀 createLinearGradient 分配)
       const isDown = engine.lanePressed[lg.lane];
@@ -1204,10 +1138,10 @@ export class CanvasRenderer {
       if (beamAlpha > 0.01) {
         const beamH = Math.min(trackHeight, isClassic ? 210 : 260);
         const rgb = lg.isScratch
-          ? '244, 63, 94'
+          ? laneSkin.colors.beamScratch
           : lg.isBlueKey
-          ? '56, 189, 248'
-          : '226, 232, 240';
+          ? laneSkin.colors.beamAccent
+          : laneSkin.colors.beamMain;
         const baseA = lg.isScratch || lg.isBlueKey ? beamAlpha : beamAlpha * 0.88;
         const bx = lg.x + 1;
         const bw = lg.width - 2;
@@ -1223,34 +1157,11 @@ export class CanvasRenderer {
     }
 
     // 3. 繪製小節線（Measure Bar Lines — 合併為最多 2 次 stroke）
-    this.drawBeatLines(ctx, layout, engine, songTimeMs, pxPerMs);
+    this.drawBeatLines(ctx, layout, engine, songTimeMs, pxPerMs, laneSkin);
 
     // 4. 繪製判定線（零 shadowBlur 高速繪製）
     for (const grp of layout.groups) {
-      if (isClassic && chronoState === 'normal') {
-        // 經典 BM98 招牌電光藍＋細白雙層判定條
-        ctx.fillStyle = 'rgba(37, 99, 235, 0.38)';
-        ctx.fillRect(grp.x + 2, layout.judgeY - 5, grp.w - 4, 10);
-        ctx.fillStyle = '#2563eb';
-        ctx.fillRect(grp.x + 2, layout.judgeY - 3, grp.w - 4, 6);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(grp.x + 2, layout.judgeY - 2, grp.w - 4, 3);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 1);
-      } else {
-        ctx.fillStyle =
-          chronoState === 'bullet'
-            ? 'rgba(56, 189, 248, 0.34)'
-            : isOverclock
-            ? 'rgba(250, 204, 21, 0.34)'
-            : 'rgba(244, 63, 94, 0.28)';
-        ctx.fillRect(grp.x + 1, layout.judgeY - 7, grp.w - 2, 14);
-        ctx.fillStyle =
-          chronoState === 'bullet' ? '#38bdf8' : isOverclock ? '#f59e0b' : '#fb7185';
-        ctx.fillRect(grp.x + 1, layout.judgeY - 3, grp.w - 2, 6);
-        ctx.fillStyle = '#fff1f2';
-        ctx.fillRect(grp.x + 2, layout.judgeY - 1, grp.w - 4, 2);
-      }
+      drawLaneJudgeBar(ctx, laneSkin, grp.x, grp.w, layout.judgeY, isClassic, chronoState);
     }
 
     // Draw below incoming notes so even strong effects cannot cover a fast follow-up.
@@ -1471,7 +1382,8 @@ export class CanvasRenderer {
     layout: LayoutMetrics,
     engine: GameEngine,
     songTimeMs: number,
-    pxPerMs: number
+    pxPerMs: number,
+    laneSkin: LaneSkin
   ): void {
     const bpm = engine.chart.bpm || 128;
     const beatMs = 60_000 / bpm;
@@ -1481,6 +1393,7 @@ export class CanvasRenderer {
 
     // 合併所有小節線與普通拍線，最多只需 2 次 stroke() Draw Call
     const isClassic = layout.resolvedStyle === 'bm98-classic';
+    const isDefault = laneSkin.id === 'classic';
     let hasMeasure = false;
     let hasBeat = false;
 
@@ -1496,7 +1409,9 @@ export class CanvasRenderer {
       }
     }
     if (hasMeasure) {
-      ctx.strokeStyle = isClassic ? 'rgba(186, 200, 218, 0.42)' : 'rgba(148, 163, 184, 0.36)';
+      ctx.strokeStyle = isDefault
+        ? isClassic ? 'rgba(186, 200, 218, 0.42)' : 'rgba(148, 163, 184, 0.36)'
+        : laneSkin.colors.measureLine;
       ctx.lineWidth = isClassic ? 1.2 : 1.5;
       ctx.stroke();
     }
@@ -1513,7 +1428,9 @@ export class CanvasRenderer {
       }
     }
     if (hasBeat) {
-      ctx.strokeStyle = isClassic ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.1)';
+      ctx.strokeStyle = isDefault
+        ? isClassic ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.1)'
+        : laneSkin.colors.beatLine;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -2983,38 +2900,69 @@ export class CanvasRenderer {
     chronoState: ChronoState
   ): void {
     const trackHeight = Math.max(40, judgeY - trackTop);
+    const totalH = trackHeight + keyDeckHeight;
     const isOverclock = chronoState === 'overclock';
+    const laneSkin = getLaneSkin(settings.laneSkin);
+    const isDefaultSkin = laneSkin.id === 'classic';
 
-    // 1. 軌道背板與外框
-    ctx.save();
-    ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
-    ctx.fillRect(grp.x, trackTop, grp.w, trackHeight + keyDeckHeight);
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(grp.x, trackTop, grp.w, trackHeight + keyDeckHeight);
-    ctx.restore();
+    // 1. 軌道背板與外框（套用軌道皮膚，非預設款式使用離屏快取維持 120FPS 零分配）
+    if (isDefaultSkin) {
+      ctx.save();
+      ctx.fillStyle = `rgba(5, 8, 18, ${settings.laneOpacity})`;
+      ctx.fillRect(grp.x, trackTop, grp.w, totalH);
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(grp.x, trackTop, grp.w, totalH);
+      ctx.restore();
+    } else {
+      const vKey = `${playerLabel}:${grp.x}:${grp.w}:${trackTop}:${trackHeight}:${totalH}:${settings.laneOpacity.toFixed(2)}:${laneSkin.id}`;
+      const cached = this.ensureVersusStaticCache(
+        vKey,
+        laneSkin,
+        grp,
+        lanes,
+        trackTop,
+        trackHeight,
+        totalH,
+        settings.laneOpacity
+      );
+      if (cached) {
+        ctx.drawImage(cached.canvas, cached.x, cached.y);
+      } else {
+        drawLaneGroupSurface(ctx, laneSkin, grp, lanes, trackTop, trackHeight, totalH, settings.laneOpacity, false);
+      }
+      // Subtle player identity border bar at top edge
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(grp.x, trackTop, grp.w, 2);
+    }
 
     // 2. 軌道分隔線與光柱
     for (const lg of lanes) {
-      if (lg.isBlueKey) {
-        ctx.fillStyle =
-          playerLabel === 'P1' ? 'rgba(56, 189, 248, 0.07)' : 'rgba(244, 63, 94, 0.07)';
-        ctx.fillRect(lg.x, trackTop, lg.width, trackHeight);
-      }
+      if (isDefaultSkin) {
+        if (lg.isBlueKey) {
+          ctx.fillStyle =
+            playerLabel === 'P1' ? 'rgba(56, 189, 248, 0.07)' : 'rgba(244, 63, 94, 0.07)';
+          ctx.fillRect(lg.x, trackTop, lg.width, trackHeight);
+        }
 
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(lg.x, trackTop);
-      ctx.lineTo(lg.x, judgeY);
-      ctx.stroke();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lg.x, trackTop);
+        ctx.lineTo(lg.x, judgeY);
+        ctx.stroke();
+      }
 
       const isDown = Boolean(engine.lanePressed[lg.lane]);
       const sinceFlash = visualNowMs - (engine.laneFlashTime[lg.lane] ?? -9999);
       const beamAlpha = isDown ? 0.52 : Math.max(0, 0.4 * (1 - sinceFlash / 140));
       if (beamAlpha > 0.01) {
         const beamH = Math.min(trackHeight, 200);
-        const rgb = playerLabel === 'P1' ? '56, 189, 248' : '251, 113, 133';
+        const rgb = isDefaultSkin
+          ? playerLabel === 'P1' ? '56, 189, 248' : '251, 113, 133'
+          : lg.isBlueKey
+          ? playerLabel === 'P1' ? laneSkin.colors.beamAccent : laneSkin.colors.beamScratch
+          : laneSkin.colors.beamMain;
         const bx = lg.x + 1;
         const bw = lg.width - 2;
         const seg1 = Math.round(beamH * 0.34);
@@ -3045,7 +2993,7 @@ export class CanvasRenderer {
       ctx.lineTo(grp.x + grp.w - 1, y);
     }
     if (hasMeasure) {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+      ctx.strokeStyle = isDefaultSkin ? 'rgba(148, 163, 184, 0.34)' : laneSkin.colors.measureLine;
       ctx.lineWidth = 1.4;
       ctx.stroke();
     }
@@ -3060,19 +3008,23 @@ export class CanvasRenderer {
       ctx.lineTo(grp.x + grp.w - 1, y);
     }
     if (hasBeat) {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+      ctx.strokeStyle = isDefaultSkin ? 'rgba(148, 163, 184, 0.1)' : laneSkin.colors.beatLine;
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
     // 4. 判定線
-    ctx.fillStyle =
-      playerLabel === 'P1' ? 'rgba(56, 189, 248, 0.28)' : 'rgba(244, 63, 94, 0.28)';
-    ctx.fillRect(grp.x + 1, judgeY - 6, grp.w - 2, 12);
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(grp.x + 1, judgeY - 2.5, grp.w - 2, 5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(grp.x + 2, judgeY - 1, grp.w - 4, 2);
+    if (isDefaultSkin) {
+      ctx.fillStyle =
+        playerLabel === 'P1' ? 'rgba(56, 189, 248, 0.28)' : 'rgba(244, 63, 94, 0.28)';
+      ctx.fillRect(grp.x + 1, judgeY - 6, grp.w - 2, 12);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(grp.x + 1, judgeY - 2.5, grp.w - 2, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(grp.x + 2, judgeY - 1, grp.w - 4, 2);
+    } else {
+      drawLaneJudgeBar(ctx, laneSkin, grp.x, grp.w, judgeY, false, chronoState);
+    }
 
     // Stay inside the player's transform so tabletop P2 rotates with the keyboard.
     this.drawHits(ctx, engine, settings, lanes, judgeY, visualNowMs, trackHeight);

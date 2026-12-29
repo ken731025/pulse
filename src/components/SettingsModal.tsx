@@ -35,6 +35,7 @@ import {
   type TrackStyle,
 } from '../types/game';
 import { NoteSkinPicker } from './NoteSkinPicker';
+import { LaneSkinPicker } from './LaneSkinPicker';
 import { HitEffectPicker } from './HitEffectPicker';
 
 interface SettingsModalProps {
@@ -148,6 +149,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <NoteSkinPicker settings={settings} onChange={onChange} />
+            <LaneSkinPicker settings={settings} onChange={onChange} />
             <HitEffectPicker settings={settings} onChange={onChange} />
 
             <div>

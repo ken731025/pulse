@@ -199,6 +199,32 @@ describe('Falling note skins', () => {
     expect(ctx.ellipse).toHaveBeenCalled();
   });
 
+  it('swaps lane skins across solo and 2P modes without moving lanes or using shadowBlur', () => {
+    const renderer = new CanvasRenderer();
+    const chart = createSampleChart('5k+s');
+    const engine = new GameEngine(chart);
+    engine.lanePressed[1] = true;
+    const base = createMockCtx();
+    const themed = createMockCtx();
+    const baseLayout = renderer.render(base.ctx, 1280, 720, engine, DEFAULT_SETTINGS, 500, 1000, 1/120);
+    const themedLayout = renderer.render(themed.ctx, 1280, 720, engine,
+      { ...DEFAULT_SETTINGS, laneSkin: 'sakura-night' }, 500, 1000, 1/120);
+    expect(themedLayout).toBe(baseLayout);
+    expect(themed.getShadowBlurWrites()).toBe(0);
+    expect(themed.ctx.ellipse).toHaveBeenCalled();
+
+    const p1 = new GameEngine(createSampleChart('4k'));
+    const p2 = new GameEngine(createSampleChart('4k'));
+    p1.lanePressed[0] = true;
+    p2.lanePressed[2] = true;
+    const versus = createMockCtx();
+    renderer.render(versus.ctx, 1280, 720, p1,
+      { ...DEFAULT_SETTINGS, partyMode: 'versus-split', laneSkin: 'cyber-grid' }, 500, 1000, 1/120,
+      { versusEngine: p2, partyMode: 'versus-split' });
+    expect(versus.getShadowBlurWrites()).toBe(0);
+    expect(versus.ctx.createLinearGradient).not.toHaveBeenCalled();
+  });
+
   it('preserves gold cues and keeps a DROP target on its own lane even with a bridge assignment', () => {
     const chart = createSampleChart('5k+s');
     chart.notes[1].isDropHit = true;

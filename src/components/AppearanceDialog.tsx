@@ -12,7 +12,7 @@ interface DialogProps<T extends Appearance> {
   title: string;
   caption: string;
   icon: ReactNode;
-  kind: '皮膚' | '特效';
+  kind: '皮膚' | '特效' | '軌道';
   items: readonly T[];
   groups: readonly string[];
   current: T;
@@ -28,6 +28,7 @@ export function AppearanceDialog<T extends Appearance>({
   onCancel, onApply,
 }: DialogProps<T>) {
   const isEffect = kind === '特效';
+  const isLane = kind === '軌道';
   const ref = useRef<HTMLDialogElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const name = useId();
@@ -60,7 +61,7 @@ export function AppearanceDialog<T extends Appearance>({
   };
 
   return (
-    <dialog className={`skin-dialog${isEffect ? ' effect-dialog' : ''}`} ref={ref} aria-labelledby={name}
+    <dialog className={`skin-dialog${isEffect ? ' effect-dialog' : ''}${isLane ? ' lane-dialog' : ''}`} ref={ref} aria-labelledby={name}
       onCancel={onCancel}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => {

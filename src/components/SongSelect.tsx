@@ -50,6 +50,7 @@ import {
   type PlayerSettings,
 } from '../types/game';
 import { NoteSkinPicker } from './NoteSkinPicker';
+import { LaneSkinPicker } from './LaneSkinPicker';
 import { HitEffectPicker } from './HitEffectPicker';
 
 export interface MysteryDisplayInfo {
@@ -352,6 +353,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               : ' 延遲校正'}
           </button>
           <NoteSkinPicker compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
+          <LaneSkinPicker compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
           <HitEffectPicker compact settings={settings} onChange={onUpdateSettings} />
           <button
             className="neon-btn song-settings-button"

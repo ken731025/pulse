@@ -2,6 +2,7 @@ import type { StoredCustomChart } from '../types/chart';
 import { clampSuddenPlusRatio } from '../engine/ChartModifiers';
 import { clampOffsetMs } from '../engine/OffsetDiagnostics';
 import { getNoteSkin } from '../engine/NoteSkins';
+import { getLaneSkin } from '../engine/LaneSkins';
 import { getHitEffect, getHitIntensity } from '../engine/HitEffects';
 import {
   DEFAULT_SETTINGS,
@@ -131,6 +132,7 @@ export function loadSettings(): PlayerSettings {
       gaugeMode: normalizedGaugeMode,
       trackStyle: normalizedTrackStyle,
       noteSkin: getNoteSkin(parsed.noteSkin).id,
+      laneSkin: getLaneSkin(parsed.laneSkin).id,
       hitEffect: getHitEffect(parsed.hitEffect).id,
       hitIntensity: getHitIntensity(parsed.hitIntensity),
       scratchSide: normalizedScratchSide,
