@@ -55,6 +55,7 @@ import {
   ArcadeCabinetOverlay,
   type ArcadeCabinetOverlayHandle,
 } from './ArcadeCabinetOverlay';
+import { NoteSkinPicker } from './NoteSkinPicker';
 
 interface GameplayScreenProps {
   chart: PulseChart;
@@ -3221,6 +3222,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             <div className="font-display" style={{ fontSize: 22, textAlign: 'center', color: '#22d3ee' }}>
               PAUSED
             </div>
+
+            <NoteSkinPicker settings={settings} keyMode={chart.keyMode} onChange={onUpdateSettings} />
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', borderRadius: 10, background: 'rgba(15,23,42,0.7)', border: '1px solid rgba(148,163,184,0.2)' }}>
               <span style={{ fontSize: 12, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 6 }}>

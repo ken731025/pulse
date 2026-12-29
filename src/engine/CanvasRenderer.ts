@@ -14,6 +14,8 @@ import type { PartyMode } from './CoopPartyManager';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { DropHitVisualState } from './DropHitController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
+import { NotePainter } from './NotePainter';
+import { getNoteSkin } from './NoteSkins';
 
 let cachedCoarsePointer: boolean | null = null;
 let coarsePointerListenerBound = false;
@@ -205,6 +207,7 @@ interface StaticGroupCache {
  * - 髒矩形局部清除、排版快取、靜態軌道背板離屏快取、判定文字精靈快取（零 GC、零 shadowBlur）
  */
 export class CanvasRenderer {
+  private notes = new NotePainter();
   private particles: HitParticle[] = [];
   private lastJudgeId = -1;
   private lastJudgeIdP2 = -1;
@@ -1025,6 +1028,8 @@ export class CanvasRenderer {
     dtSec: number,
     extras?: RenderExtras
   ): LayoutMetrics {
+    const skin = getNoteSkin(settings.noteSkin);
+    if (this.notes.skin !== skin) this.notes = new NotePainter(skin);
     const partyMode: PartyMode = extras?.partyMode ?? settings.partyMode ?? 'solo';
     const sizeChanged = width !== this.lastCanvasW || height !== this.lastCanvasH;
     this.lastCanvasW = width;
@@ -1285,7 +1290,8 @@ export class CanvasRenderer {
     }
     ctx.clip();
 
-    const noteH = isClassic ? 8 : settings.hideVideo ? 18 : 15;
+    const noteStyle = isClassic ? 'classic' : 'wide';
+    const noteH = isClassic ? (skin.id === 'classic' ? 8 : 11) : settings.hideVideo ? 18 : 15;
     // 二分搜尋定位可見視窗起始索引（往前多留 3.5 秒確保長押尾帶不被截斷），超出畫面頂端立刻跳出
     const allNotes = engine.notes;
     const minSearchMs = songTimeMs - 3500;
@@ -1309,7 +1315,9 @@ export class CanvasRenderer {
       if (!lg) continue;
 
       const isLong = Boolean(note.endTimeMs && note.endTimeMs > note.timeMs);
-      if (enableBridge && !isLong && crossOrigins!.has(note.id)) {
+      // The giant DROP target must always point at its playable lane, even on bridge charts.
+      const isDropHitNote = Boolean(dropState?.enabled && note.isDropHit);
+      if (enableBridge && !isLong && !isDropHitNote && crossOrigins!.has(note.id)) {
         const headY = layout.judgeY - (note.timeMs - songTimeMs) * pxPerMs;
         if (headY >= layout.trackTop - 36 && headY <= layout.judgeY + 80) {
           bridgeNotes.push(note);
@@ -1328,7 +1336,7 @@ export class CanvasRenderer {
       const drawHeadY = note.state === 'holding' ? layout.judgeY : headY;
       const isMissed = note.state === 'missed';
       const isChargeNote = Boolean(dropState?.enabled && dropState.chargeNoteIds.has(note.id));
-      const isDropHitNote = Boolean(dropState?.enabled && note.isDropHit);
+      const role = lg.isScratch ? 'scratch' : lg.isBlueKey ? 'accent' : 'main';
 
       // 巨型「一拍炸場｜DROP HIT」音符：橫跨所屬軌道群組光條 + 實際目標軌實心箭頭（跟隨 Mod 重排後的真實軌道）
       if (isDropHitNote) {
@@ -1375,113 +1383,15 @@ export class CanvasRenderer {
         const bodyHeight = Math.max(4, drawHeadY - bodyTop);
         const pad = isClassic ? (lg.isScratch ? 7 : 5) : lg.isScratch ? 8 : 7;
 
-        ctx.fillStyle = isMissed
-          ? 'rgba(100,116,139,0.4)'
-          : lg.isScratch
-          ? 'rgba(244, 63, 94, 0.72)'
-          : lg.isBlueKey
-          ? isClassic
-            ? 'rgba(37, 99, 235, 0.78)'
-            : 'rgba(14, 165, 233, 0.72)'
-          : 'rgba(203, 213, 225, 0.72)';
-        ctx.fillRect(lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight);
-
-        // 中央亮芯
-        ctx.fillStyle = isMissed
-          ? 'rgba(148,163,184,0.45)'
-          : lg.isScratch
-          ? 'rgba(253, 164, 175, 0.9)'
-          : lg.isBlueKey
-          ? 'rgba(125, 211, 252, 0.92)'
-          : 'rgba(255, 255, 255, 0.92)';
-        ctx.fillRect(
-          lg.x + pad + (isClassic ? 2 : 4),
-          bodyTop,
-          Math.max(2, lg.width - (pad + (isClassic ? 2 : 4)) * 2),
-          bodyHeight
-        );
-
-        // 長押尾端帽蓋
-        ctx.fillStyle = lg.isScratch ? '#fda4af' : lg.isBlueKey ? '#7dd3fc' : '#ffffff';
-        ctx.fillRect(lg.x + pad - 1, bodyTop - 3, lg.width - (pad - 1) * 2, isClassic ? 4 : 5);
+        this.notes.hold(ctx, role, noteStyle, lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight, isMissed);
       }
 
-      // 單鍵 / 長押起點頭塊（零 shadowBlur 高速立體條）
       const inset = isClassic ? 2 : 3;
       const nx = lg.x + inset;
       const nw = lg.width - inset * 2;
       const ny = drawHeadY - noteH / 2;
-
       if (isMissed) ctx.globalAlpha = 0.4;
-
-      if (isClassic) {
-        // 經典 BM98 薄型金屬三段高反差音符條（頂高光 / 中主色 / 底陰影；蓄力段短音改耀眼金色）
-        if (isChargeNote && !isMissed) {
-          ctx.fillStyle = '#fef9c3';
-          ctx.fillRect(nx, ny, nw, 2);
-          ctx.fillStyle = '#facc15';
-          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
-          ctx.fillStyle = '#b45309';
-          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
-        } else if (lg.isScratch) {
-          ctx.fillStyle = '#fda4af';
-          ctx.fillRect(nx, ny, nw, 2);
-          ctx.fillStyle = '#e11d48';
-          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
-          ctx.fillStyle = '#881337';
-          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
-        } else if (lg.isBlueKey) {
-          ctx.fillStyle = '#7dd3fc';
-          ctx.fillRect(nx, ny, nw, 2);
-          ctx.fillStyle = '#2563eb';
-          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
-          ctx.fillStyle = '#1e3a8a';
-          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
-        } else {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(nx, ny, nw, 2);
-          ctx.fillStyle = '#cbd5e1';
-          ctx.fillRect(nx, ny + 2, nw, noteH - 4);
-          ctx.fillStyle = '#475569';
-          ctx.fillRect(nx, ny + noteH - 2, nw, 2);
-        }
-        // 俐落 1px 內框增加密集連打區隔度
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.fillRect(nx + 2, ny + 1, Math.max(2, nw - 4), 1);
-      } else {
-        if (isChargeNote && !isMissed) {
-          ctx.fillStyle = 'rgba(250, 204, 21, 0.34)';
-          ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
-          ctx.fillStyle = '#facc15';
-          ctx.fillRect(nx, ny, nw, noteH);
-          ctx.fillStyle = '#b45309';
-          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
-        } else if (lg.isScratch) {
-          ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
-          ctx.fillRect(nx - 2, ny - 2, nw + 4, noteH + 4);
-          ctx.fillStyle = '#f43f5e';
-          ctx.fillRect(nx, ny, nw, noteH);
-          ctx.fillStyle = '#9f1239';
-          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
-        } else if (lg.isBlueKey) {
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-          ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
-          ctx.fillStyle = '#0ea5e9';
-          ctx.fillRect(nx, ny, nw, noteH);
-          ctx.fillStyle = '#0369a1';
-          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
-        } else {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-          ctx.fillRect(nx - 1, ny - 2, nw + 2, noteH + 4);
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(nx, ny, nw, noteH);
-          ctx.fillStyle = '#94a3b8';
-          ctx.fillRect(nx, ny + noteH - 4, nw, 4);
-        }
-        // 高光內飾條
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.fillRect(nx + 3, ny + 2, nw - 6, 3);
-      }
+      this.notes.head(ctx, isChargeNote && !isMissed ? 'gold' : role, noteStyle, nx, ny, nw, noteH);
 
       // 超頻暴走狀態於音符疊加金焰光暈與熾焰頂邊
       if (isOverclock && !isMissed) {
@@ -2291,16 +2201,18 @@ export class CanvasRenderer {
         : 'rgba(250, 204, 21, 0.28)';
       ctx.fillRect(nx - 3, ny - 3, nw + 6, nh + 6);
 
-      // 金色主體與琥珀底緣
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(nx, ny, nw, nh);
-      ctx.fillStyle = '#b45309';
-      ctx.fillRect(nx, ny + nh - 4, nw, 4);
+      if (this.notes.skin.id === 'classic') {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(nx, ny, nw, nh);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(nx, ny + nh - 4, nw, 4);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(nx + 3, ny + 2, Math.max(4, nw - 6), 3);
+      } else {
+        this.notes.head(ctx, 'gold', 'wide', nx, ny, nw, nh);
+      }
 
-      // 白金高光與中央閃耀稜形標記
-      ctx.fillStyle = '#fef9c3';
-      ctx.fillRect(nx + 3, ny + 2, Math.max(4, nw - 6), 3);
-
+      // 保留跨軌菱形標記
       const cx = traj.x;
       const cy = traj.y;
       ctx.fillStyle = '#ffffff';
@@ -3313,45 +3225,23 @@ export class CanvasRenderer {
       const drawHeadY = note.state === 'holding' ? judgeY : headY;
       const isMissed = note.state === 'missed';
 
+      // Map P2's inner pair to the warm scratch color, as in the original 2P layout.
+      const role = lg.isBlueKey ? (playerLabel === 'P1' ? 'accent' : 'scratch') : 'main';
       if (note.endTimeMs && note.endTimeMs > note.timeMs) {
         const bodyTop = Math.min(tailY, drawHeadY);
         const bodyHeight = Math.max(4, drawHeadY - bodyTop);
-        const pad = 6;
-        ctx.fillStyle = isMissed
-          ? 'rgba(100,116,139,0.4)'
-          : lg.isBlueKey
-          ? playerLabel === 'P1'
-            ? 'rgba(14, 165, 233, 0.72)'
-            : 'rgba(244, 63, 94, 0.72)'
-          : 'rgba(203, 213, 225, 0.72)';
-        ctx.fillRect(lg.x + pad, bodyTop, lg.width - pad * 2, bodyHeight);
+        this.notes.hold(ctx, role, 'versus', lg.x + 6, bodyTop, lg.width - 12, bodyHeight, isMissed);
       }
 
       const nx = lg.x + 3;
       const nw = lg.width - 6;
       const ny = drawHeadY - noteH / 2;
       if (isMissed) ctx.globalAlpha = 0.4;
-
-      if (lg.isBlueKey) {
-        ctx.fillStyle = playerLabel === 'P1' ? '#0ea5e9' : '#f43f5e';
-        ctx.fillRect(nx, ny, nw, noteH);
-        ctx.fillStyle = playerLabel === 'P1' ? '#0369a1' : '#9f1239';
-        ctx.fillRect(nx, ny + noteH - 3, nw, 3);
-      } else {
-        ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(nx, ny, nw, noteH);
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(nx, ny + noteH - 3, nw, 3);
-      }
-
+      this.notes.head(ctx, role, 'versus', nx, ny, nw, noteH);
       if (isOverclock && !isMissed) {
         ctx.fillStyle = '#facc15';
         ctx.fillRect(nx, ny - 1, nw, 2.5);
       }
-
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-      ctx.fillRect(nx + 2, ny + 2, Math.max(2, nw - 4), 2.5);
-
       if (isMissed) ctx.globalAlpha = 1;
     }
     ctx.restore();

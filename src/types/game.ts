@@ -1,5 +1,6 @@
 import type { HarmonicInstrument } from '../audio/HarmonicKeysoundSynth';
 import type { CoopBlameReport, PartyMode } from '../engine/CoopPartyManager';
+import { DEFAULT_NOTE_SKIN, type NoteSkinId } from '../engine/NoteSkins';
 import type { KeyMode, LayoutMode } from './chart';
 
 export type { HarmonicInstrument, PartyMode, CoopBlameReport };
@@ -66,6 +67,7 @@ export interface PlayerSettings {
   videoBrightness: number;  // 0.25 ~ 1.0
   hideVideo: boolean;       // 隱藏影片專注模式（不斷音，直向全高／橫向置中軌道）
   trackStyle: TrackStyle;   // 軌道視覺風格（auto: 電腦經典窄軌 / 觸控寬鍵；或手動強制）
+  noteSkin: NoteSkinId;     // 掉落音符的外觀，獨立於軌道寬度與譜面
   scratchSide: ScratchSide; // 轉盤位置（right: 經典 BM98 右側轉盤 / left: IIDX 左側轉盤）
   laneWidthScale: number;   // 軌道與按鍵寬度倍率 (0.7 ~ 1.4)
   laneOpacity: number;      // 0.35 ~ 0.95
@@ -122,6 +124,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   videoBrightness: 0.85,
   hideVideo: false,
   trackStyle: 'auto',
+  noteSkin: DEFAULT_NOTE_SKIN.id,
   scratchSide: 'right',
   laneWidthScale: 1.0,
   laneOpacity: 0.78,

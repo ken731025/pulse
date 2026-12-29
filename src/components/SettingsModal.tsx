@@ -34,6 +34,7 @@ import {
   type ScratchSide,
   type TrackStyle,
 } from '../types/game';
+import { NoteSkinPicker } from './NoteSkinPicker';
 
 interface SettingsModalProps {
   settings: PlayerSettings;
@@ -144,6 +145,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#38bdf8', fontWeight: 700 }}>
               <Volume2 size={16} /> 視覺與音訊同步
             </div>
+
+            <NoteSkinPicker settings={settings} onChange={onChange} />
 
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginBottom: 6 }}>

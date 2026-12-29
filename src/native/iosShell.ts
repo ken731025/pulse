@@ -19,6 +19,8 @@ export function getYouTubePlayerOrigin(): string {
 }
 
 function bindNativeAudioUnlock(): void {
+  // Visual controls, including the skin gallery, also receive these global gestures.
+  if (!window.AudioContext && !('webkitAudioContext' in window)) return;
   const unlock = () => {
     sharedAudioEngine.unlockForMobile();
   };

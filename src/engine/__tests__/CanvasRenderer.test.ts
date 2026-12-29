@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PulseChart } from '../../types/chart';
 import { DEFAULT_SETTINGS } from '../../types/game';
 import { CanvasRenderer, computePxPerMs, resolveTrackStyle } from '../CanvasRenderer';
 import { GameEngine } from '../GameEngine';
+import { NotePainter } from '../NotePainter';
 
 function createMockCtx() {
   const fillTexts: { text: string; x: number; y: number }[] = [];
@@ -86,6 +87,70 @@ function createSampleChart(keyMode: '4k' | '5k+s'): PulseChart {
     ],
   };
 }
+
+describe('Falling note skins', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('swaps skins on the same frame geometry for scratch, keys and holds', () => {
+    const renderer = new CanvasRenderer();
+    const chart = createSampleChart('5k+s');
+    chart.notes.push({ id: 'hold', lane: 2, timeMs: 1350, endTimeMs: 1700 });
+    const engine = new GameEngine(chart);
+    const before = structuredClone(engine.notes);
+    const { ctx, getShadowBlurWrites } = createMockCtx();
+    const head = vi.spyOn(NotePainter.prototype, 'head');
+    const hold = vi.spyOn(NotePainter.prototype, 'hold');
+    const centers = () => head.mock.calls.map(([, role, , x, y, w, h]) => [role, x + w / 2, y + h / 2]);
+    const layout = renderer.render(ctx, 1280, 720, engine, DEFAULT_SETTINGS, 950, 950, 1/120);
+    const originalCenters = centers();
+    head.mockClear();
+    hold.mockClear();
+    const changed = renderer.render(ctx, 1280, 720, engine,
+      { ...DEFAULT_SETTINGS, noteSkin: 'orbit' }, 950, 950, 1/120);
+    expect(changed).toBe(layout);
+    expect(centers()).toEqual(originalCenters);
+    expect(head.mock.calls.map(c => c[1]).sort()).toEqual(['accent', 'main', 'scratch']);
+    expect(hold).toHaveBeenCalledTimes(1);
+    expect(hold.mock.calls[0][1]).toBe('accent');
+    expect(ctx.ellipse).toHaveBeenCalled();
+    expect(engine.notes).toEqual(before);
+    expect(getShadowBlurWrites()).toBe(0);
+  });
+
+  it.each(['versus-split', 'tabletop-180'] as const)('skins both players in %s', partyMode => {
+    const chart = createSampleChart('4k');
+    chart.notes[1].endTimeMs = 1650;
+    const { ctx } = createMockCtx();
+    const head = vi.spyOn(NotePainter.prototype, 'head');
+    const hold = vi.spyOn(NotePainter.prototype, 'hold');
+    new CanvasRenderer().render(ctx, 1280, 720, new GameEngine(chart),
+      { ...DEFAULT_SETTINGS, partyMode, noteSkin: 'plasma' }, 950, 950, 1/120,
+      { versusEngine: new GameEngine(chart) });
+    expect(head.mock.calls.map(c => c[1]).sort()).toEqual(['accent', 'main', 'main', 'scratch']);
+    expect(hold.mock.calls.map(c => c[1]).sort()).toEqual(['accent', 'scratch']);
+    expect(ctx.ellipse).toHaveBeenCalled();
+  });
+
+  it('preserves gold cues and keeps a DROP target on its own lane even with a bridge assignment', () => {
+    const chart = createSampleChart('5k+s');
+    chart.notes[1].isDropHit = true;
+    chart.notes.push({ id: 'bridge', lane: 2, timeMs: 1150 });
+    const head = vi.spyOn(NotePainter.prototype, 'head');
+    const { ctx, fillRects } = createMockCtx();
+    const layout = new CanvasRenderer().render(ctx, 1280, 720, new GameEngine(chart),
+      { ...DEFAULT_SETTINGS, noteSkin: 'volt', trackStyle: 'bm98-classic' }, 950, 950, 1/120,
+      {
+        crossOrigins: new Map([['bridge', 5], ['n2', 0]]),
+        dropState: {
+          enabled: true, phase: 'charging', activeDrop: null, burst: null,
+          chargeNoteIds: new Set(['n1']), dropNoteIds: new Set(['n2']),
+        },
+      });
+    expect(head.mock.calls.map(c => c[1])).toEqual(['gold', 'gold']);
+    const target = layout.lanes.find(lane => lane.lane === 1)!;
+    expect(fillRects).toContainEqual(expect.objectContaining({ x: target.x + 2, w: target.width - 4, h: 16 }));
+  });
+});
 
 describe('CanvasRenderer Layout, BM98 Classic & Wide Touch Keys', () => {
   const renderer = new CanvasRenderer();

@@ -376,6 +376,10 @@ select {
   gap: 20px;
 }
 
+@media (min-width: 861px) and (max-width: 1260px) {
+  .song-select-brand-sub { display: none; }
+}
+
 @media (max-width: 860px) {
   .song-select-header {
     padding: 8px 12px;
@@ -549,6 +553,24 @@ select {
     grid-template-columns: 1fr;
     padding: 14px;
     gap: 16px;
+  }
+}
+
+/* Keep all six lobby actions in two rows on small screens. */
+@media (max-width: 660px) {
+  .song-select-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .song-select-actions .neon-btn {
+    padding-inline: 3px !important;
+  }
+}
+
+@media (max-width: 375px) {
+  .song-select-actions .neon-btn svg {
+    display: none;
   }
 }
 

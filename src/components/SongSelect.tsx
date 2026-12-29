@@ -49,6 +49,7 @@ import {
   type PartyMode,
   type PlayerSettings,
 } from '../types/game';
+import { NoteSkinPicker } from './NoteSkinPicker';
 
 export interface MysteryDisplayInfo {
   chartId: string;
@@ -349,6 +350,7 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               ? ` 延遲 ${settings.offsetMs > 0 ? `+${settings.offsetMs}` : settings.offsetMs}ms`
               : ' 延遲校正'}
           </button>
+          <NoteSkinPicker compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
           <button
             className="neon-btn"
             style={{ padding: '8px 14px', fontSize: 13 }}
