@@ -172,6 +172,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 10px',
+                borderRadius: 10,
+                background: 'rgba(15,23,42,0.7)',
+                border: '1px solid rgba(250,204,21,0.28)',
+                fontSize: 12.5,
+              }}
+            >
+              <span>FEVER 連擊倍率（x2～x5，不影響準確率）</span>
+              <button
+                type="button"
+                className={`neon-btn ${settings.feverEnabled !== false ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                style={{ padding: '4px 12px', fontSize: 11.5 }}
+                onClick={() => update('feverEnabled', settings.feverEnabled === false)}
+              >
+                {settings.feverEnabled !== false ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
                 <span>軌道背景花紋濃度</span>

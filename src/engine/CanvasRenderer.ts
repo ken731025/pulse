@@ -14,6 +14,7 @@ import type { OpponentMirror } from '../online/OpponentMirror';
 import { drawOpponentArcadePanel } from './OpponentPreviewRenderer';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { DropHitVisualState } from './DropHitController';
+import { FEVER_TIER_STYLES } from './FeverController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
 import { NotePainter } from './NotePainter';
 import { getNoteSkin } from './NoteSkins';
@@ -1365,7 +1366,7 @@ export class CanvasRenderer {
       );
     }
 
-    // 5c. 繪製時間扭曲（子彈時間冰藍光框 / 超頻暴走金焰特效）
+    // 5c. 繪製時間扭曲（子彈時間冰藍光框 / 超頻暴走金焰特效）與 DJMAX 風格 FEVER 充能條 / 光框
     if (chronoState !== 'normal') {
       this.drawChronoTrackEffects(
         ctx,
@@ -1375,6 +1376,19 @@ export class CanvasRenderer {
         chronoState,
         extras?.chronoEnergy,
         visualNowMs
+      );
+    }
+    if (engine.fever.enabled) {
+      this.drawFeverTrackEffects(
+        ctx,
+        layout.groups,
+        layout.trackTop,
+        trackHeight + layout.keyDeckHeight,
+        engine,
+        chronoState,
+        visualNowMs,
+        width,
+        height
       );
     }
 
@@ -1578,8 +1592,8 @@ export class CanvasRenderer {
       ? layout.judgeY - (layout.isCompactHeight ? 95 : 140)
       : layout.judgeY - (layout.isCompactHeight ? 72 : 96);
 
-    // 登記判定文字完整髒矩形（覆蓋最大彈跳倍率與 FAST/SLOW + COMBO）
-    this.addDirtyRect(cx - 165, cy - 60, 330, 120, canvasW, canvasH);
+    // 登記判定文字完整髒矩形（覆蓋最大彈跳倍率與 FAST/SLOW + COMBO + FEVER 升階浮字）
+    this.addDirtyRect(cx - 175, cy - 84, 350, 152, canvasW, canvasH);
 
     const colors = JUDGE_COLORS[judge.grade];
     const flash = judge.grade === 'P-GREAT' && Math.floor(visualNowMs / 45) % 2 === 0;
@@ -1605,15 +1619,54 @@ export class CanvasRenderer {
       ctx.fillText(displayGrade, 0, 0);
     }
 
-    // Combo 數字
+    // Combo 數字（啟用 FEVER 且 >= x2 時同步染色並顯示倍率徽章）
+    const fever = engine.fever;
+    const feverActive = fever.enabled && fever.level >= 2;
+    const feverStyle = FEVER_TIER_STYLES[fever.level];
     if (engine.combo >= 2) {
       ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
       ctx.lineWidth = 4;
       ctx.font = '900 22px Orbitron, sans-serif';
-      ctx.strokeText(`${engine.combo} COMBO`, 0, 30);
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(`${engine.combo} COMBO`, 0, 30);
+      const comboText = feverActive ? `${engine.combo} COMBO` : `${engine.combo} COMBO`;
+      ctx.strokeText(comboText, 0, 30);
+      ctx.fillStyle = feverActive ? feverStyle.text : '#f8fafc';
+      ctx.fillText(comboText, 0, 30);
+
+      if (feverActive) {
+        const badgeText = `FEVER x${fever.level}`;
+        ctx.font = '900 10.5px Orbitron, sans-serif';
+        const bw = ctx.measureText(badgeText).width + 14;
+        const bx = -bw / 2;
+        const by = 41;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+        ctx.fillRect(bx, by, bw, 16);
+        ctx.strokeStyle = feverStyle.primary;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(bx, by, bw, 16);
+        ctx.fillStyle = feverStyle.text;
+        ctx.fillText(badgeText, 0, by + 11.5);
+      }
+    }
+
+    // FEVER 升階瞬間彈出文字（零 shadowBlur）
+    if (fever.enabled) {
+      const lvlAge = visualNowMs - fever.lastLevelUpMs;
+      if (lvlAge >= 0 && lvlAge < 680 && fever.level >= 2) {
+        const p = lvlAge / 680;
+        const lift = p * 18;
+        const fa = p > 0.6 ? Math.max(0, 1 - (p - 0.6) / 0.4) : 1;
+        ctx.save();
+        ctx.globalAlpha = fa;
+        ctx.font = '900 15px Orbitron, sans-serif';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)';
+        const banner = fever.level >= 5 ? 'MAX FEVER x5!' : `FEVER x${fever.level}!`;
+        ctx.strokeText(banner, 0, -48 - lift);
+        ctx.fillStyle = feverStyle.text;
+        ctx.fillText(banner, 0, -48 - lift);
+        ctx.restore();
+      }
     }
 
     // FAST / SLOW 指示器
@@ -1789,6 +1842,87 @@ export class CanvasRenderer {
           ctx.fillRect(grp.x - sz * 0.6, sy - sz, sz, sz * 2.2);
           ctx.fillRect(grp.x + grp.w - sz * 0.4, sy - sz, sz, sz * 2.2);
         }
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 繪製 DJMAX 風格 FEVER 細長充能條、階層脈衝光框與失誤中斷閃裂（零 shadowBlur、零 GC 配置）
+   */
+  private drawFeverTrackEffects(
+    ctx: CanvasRenderingContext2D,
+    groups: { x: number; w: number; side: 'left' | 'right' }[],
+    topY: number,
+    totalH: number,
+    engine: GameEngine,
+    chronoState: ChronoState,
+    visualNowMs: number,
+    canvasW: number,
+    canvasH: number
+  ): void {
+    const snap = engine.fever.getSnapshot();
+    if (!snap.enabled || groups.length === 0) return;
+
+    const style = FEVER_TIER_STYLES[snap.level];
+    const nextStyle = FEVER_TIER_STYLES[Math.min(5, snap.level + 1) as 1 | 2 | 3 | 4 | 5];
+    const pulse = 0.72 + 0.28 * Math.sin(visualNowMs / (snap.level >= 5 ? 95 : 140));
+    const lvlUpAge = visualNowMs - snap.lastLevelUpMs;
+    const lvlFlash = lvlUpAge >= 0 && lvlUpAge < 320 ? 1 - lvlUpAge / 320 : 0;
+    const breakAge = visualNowMs - snap.lastBreakMs;
+    const breakFlash = breakAge >= 0 && breakAge < 280 ? 1 - breakAge / 280 : 0;
+
+    ctx.save();
+    for (let gi = 0; gi < groups.length; gi++) {
+      const grp = groups[gi];
+      // Outer slim vertical Fever Gauge bar (4px) — stays clear of touch lanes and video
+      const barW = 4;
+      const onLeftEdge = grp.side === 'left' && grp.x >= 7;
+      const barX = onLeftEdge ? grp.x - 6 : Math.min(canvasW - barW - 1, grp.x + grp.w + 2);
+      const barTop = topY + 6;
+      const barH = Math.max(30, totalH - 12);
+      const fillH = Math.round(barH * (snap.level >= 5 ? 1 : snap.gauge01));
+
+      this.addDirtyRect(barX - 2, barTop - 2, barW + 4, barH + 4, canvasW, canvasH);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.fillRect(barX, barTop, barW, barH);
+      if (fillH > 0) {
+        ctx.fillStyle = snap.level >= 5 ? style.primary : nextStyle.primary;
+        ctx.fillRect(barX, barTop + barH - fillH, barW, fillH);
+      }
+
+      // Active Fever border aura & deterministic sparks (yields to chronoState when active)
+      if (chronoState === 'normal' && snap.level >= 2) {
+        const extraPad = 6;
+        this.addDirtyRect(grp.x - extraPad, topY - extraPad, grp.w + extraPad * 2, totalH + extraPad * 2, canvasW, canvasH);
+
+        const outerAlpha = (0.2 + snap.level * 0.06 + lvlFlash * 0.35) * pulse;
+        ctx.strokeStyle = `rgba(${style.glowRgb}, ${outerAlpha.toFixed(3)})`;
+        ctx.lineWidth = snap.level >= 5 ? 6 : 4;
+        ctx.strokeRect(grp.x - 1, topY - 1, grp.w + 2, totalH + 2);
+
+        ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.95, 0.55 + snap.level * 0.08 + lvlFlash * 0.3).toFixed(3)})`;
+        ctx.lineWidth = snap.level >= 5 ? 2 : 1.5;
+        ctx.strokeRect(grp.x, topY, grp.w, totalH);
+
+        const sparkCount = snap.level >= 5 ? 8 : snap.level >= 3 ? 4 : 2;
+        for (let i = 0; i < sparkCount; i++) {
+          const speed = snap.level >= 5 ? 0.0017 : 0.0011;
+          const phase = (visualNowMs * speed + i / sparkCount) % 1;
+          const sy = topY + totalH - phase * totalH;
+          const a = Math.sin(phase * Math.PI) * (0.45 + snap.level * 0.08) * pulse;
+          const sz = snap.level >= 5 ? 2.5 + (1 - phase) * 2.5 : 2 + (1 - phase) * 1.5;
+          ctx.fillStyle = `rgba(${style.glowRgb}, ${a.toFixed(3)})`;
+          ctx.fillRect(grp.x - sz * 0.5, sy - sz, sz, sz * 2);
+          ctx.fillRect(grp.x + grp.w - sz * 0.5, sy - sz, sz, sz * 2);
+        }
+      }
+
+      if (breakFlash > 0.02) {
+        this.addDirtyRect(grp.x - 4, topY - 4, grp.w + 8, totalH + 8, canvasW, canvasH);
+        ctx.strokeStyle = `rgba(244, 63, 94, ${(breakFlash * 0.72).toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(grp.x, topY, grp.w, totalH);
       }
     }
     ctx.restore();

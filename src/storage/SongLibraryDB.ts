@@ -140,6 +140,10 @@ export function loadSettings(): PlayerSettings {
         typeof parsed.showTimingBar === 'boolean'
           ? parsed.showTimingBar
           : DEFAULT_SETTINGS.showTimingBar,
+      feverEnabled:
+        typeof parsed.feverEnabled === 'boolean'
+          ? parsed.feverEnabled
+          : DEFAULT_SETTINGS.feverEnabled,
       showOnlineOpponentView:
         typeof parsed.showOnlineOpponentView === 'boolean'
           ? parsed.showOnlineOpponentView

@@ -153,6 +153,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
   const ytCtrlRef = useRef<YouTubePlayerController | null>(null);
 
+  const lastFeverLevelUpPlayedRef = useRef(-9999);
+  const lastFeverBreakPlayedRef = useRef(-9999);
   const engineRef = useRef<GameEngine | null>(null);
   const engineP2Ref = useRef<GameEngine | null>(null);
   const activeModsRef = useRef<ActiveModSummary>({
@@ -375,6 +377,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       ...activeModsRef.current,
       suddenPlusRatio: curSudden,
       autoScratch: p1Engine.autoScratch,
+      feverEnabled: p1Engine.fever.enabled,
     };
     if (dropCtrlRef.current?.enabled) {
       base.dropHitSummary = dropCtrlRef.current.buildSummary();
@@ -766,12 +769,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     firstNoteMsRef.current =
       effectiveChart.notes.length > 0 ? Math.min(...effectiveChart.notes.map((n) => n.timeMs)) : 0;
 
+    lastFeverLevelUpPlayedRef.current = -9999;
+    lastFeverBreakPlayedRef.current = -9999;
+    const feverOn = settingsRef.current.feverEnabled !== false;
     const engine = new GameEngine(
       effectiveChart,
       versusActive ? 'practice-nofail' : settingsRef.current.gaugeMode,
       settingsRef.current.survivalMissLimit,
       settingsRef.current.judgePreset,
-      autoScratchActive
+      autoScratchActive,
+      feverOn
     );
     engineRef.current = engine;
 
@@ -781,7 +788,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         'practice-nofail',
         settingsRef.current.survivalMissLimit,
         settingsRef.current.judgePreset,
-        false
+        false,
+        feverOn
       );
     } else {
       engineP2Ref.current = null;
@@ -1107,6 +1115,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               prevBadPoorCountRef.current = curBadPoor;
               if (curSettings.arcadeCabinetMode) {
                 arcadeOverlayRef.current?.triggerGlitch();
+              }
+            }
+            if (engine.fever.enabled) {
+              if (engine.fever.lastLevelUpMs !== lastFeverLevelUpPlayedRef.current && engine.fever.lastLevelUpMs > 0) {
+                lastFeverLevelUpPlayedRef.current = engine.fever.lastLevelUpMs;
+                sharedAudioEngine.playFeverLevelUp(engine.fever.level);
+              }
+              if (engine.fever.lastBreakMs !== lastFeverBreakPlayedRef.current && engine.fever.lastBreakMs > 0) {
+                lastFeverBreakPlayedRef.current = engine.fever.lastBreakMs;
+                sharedAudioEngine.playFeverBreak();
               }
             }
           }
@@ -1512,6 +1530,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
 
       // 記錄 2P 協力、時間扭曲充能、DROP HIT 引爆與 CRT VHS 失誤雜訊
+      if (player === 1 && targetEngine.fever.enabled) {
+        if (targetEngine.lastFeverEvent?.leveledUp) {
+          lastFeverLevelUpPlayedRef.current = targetEngine.fever.lastLevelUpMs;
+          sharedAudioEngine.playFeverLevelUp(targetEngine.fever.level);
+        } else if (targetEngine.lastFeverEvent?.broken) {
+          lastFeverBreakPlayedRef.current = targetEngine.fever.lastBreakMs;
+          sharedAudioEngine.playFeverBreak();
+        }
+      }
       let handledByDropImpact = false;
       if (player === 1 && outcome.judged) {
         coopTrackerRef.current?.recordEvent(outcome.judged);
@@ -1587,6 +1614,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         triggerHaptic('miss', settingsRef.current.hapticsEnabled);
       }
       if (player === 1 && judged) {
+        if (targetEngine.fever.enabled) {
+          if (targetEngine.lastFeverEvent?.leveledUp) {
+            lastFeverLevelUpPlayedRef.current = targetEngine.fever.lastLevelUpMs;
+            sharedAudioEngine.playFeverLevelUp(targetEngine.fever.level);
+          } else if (targetEngine.lastFeverEvent?.broken) {
+            lastFeverBreakPlayedRef.current = targetEngine.fever.lastBreakMs;
+            sharedAudioEngine.playFeverBreak();
+          }
+        }
         coopTrackerRef.current?.recordEvent(judged);
         chronoRef.current.onJudge(judged.grade);
         if (judged.grade === 'BAD' || judged.grade === 'POOR') {

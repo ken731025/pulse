@@ -159,6 +159,31 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
           </button>
         </div>
 
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 10px',
+            borderRadius: 10,
+            background: 'rgba(15,23,42,0.7)',
+            border: '1px solid rgba(250,204,21,0.28)',
+          }}
+        >
+          <span style={{ fontSize: 12, color: '#e2e8f0' }}>
+            FEVER 連擊倍率（x2～x5，重開生效）
+          </span>
+          <button
+            className={`neon-btn ${settings.feverEnabled !== false ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+            style={{ padding: '4px 12px', fontSize: 11 }}
+            onClick={() =>
+              onUpdateSettings({ ...settings, feverEnabled: settings.feverEnabled === false })
+            }
+          >
+            {settings.feverEnabled !== false ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
         <div>
           <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>即時切換畫面佈局</div>
           <div className="pill-toggle" style={{ width: '100%' }}>

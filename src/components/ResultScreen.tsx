@@ -719,6 +719,23 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
                 <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
                   MAX COMBO: <strong>{result.maxCombo}</strong> / {result.totalNotes}
                 </div>
+                {result.feverEnabled && (result.maxFeverLevel ?? 1) >= 2 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    <span
+                      className="badge font-display"
+                      style={{
+                        background: (result.maxFeverLevel ?? 1) >= 5 ? 'rgba(250,204,21,0.22)' : 'rgba(34,211,238,0.2)',
+                        color: (result.maxFeverLevel ?? 1) >= 5 ? '#fef08a' : '#67e8f9',
+                        border: `1px solid ${(result.maxFeverLevel ?? 1) >= 5 ? 'rgba(250,204,21,0.6)' : 'rgba(34,211,238,0.5)'}`,
+                      }}
+                    >
+                      FEVER x{result.maxFeverLevel} MAX
+                    </span>
+                    <span style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                      BASE STREAK: {result.maxBaseCombo ?? 0} / {result.totalNotes}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -32,6 +32,7 @@ export interface ActiveModSummary {
   suddenPlusRatio: number; // 0 ~ 0.65
   autoScratch: boolean;
   lanePermutation?: number[];
+  feverEnabled?: boolean;
 }
 
 export interface DropHitSummary {
@@ -83,6 +84,7 @@ export interface PlayerSettings {
   survivalMissLimit: number; // SURVIVAL 模式容許失誤次數 (5 / 10 / 15 / 20)
   showFastSlow: boolean;
   showTimingBar: boolean;   // 判定線附近即時 FAST/SLOW 誤差條
+  feverEnabled: boolean;    // DJMAX 風格 Auto-Fever 連擊倍率系統 (x2..x5)
   showOnlineOpponentView: boolean; // 2人連線對戰時是否顯示對手即時畫面（預設關閉）
   keyBindings: KeyBindings;
   playerName: string;
@@ -146,6 +148,7 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   survivalMissLimit: 15,
   showFastSlow: true,
   showTimingBar: true,
+  feverEnabled: true,
   showOnlineOpponentView: false,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
   playerName: 'PLAYER',
@@ -193,6 +196,10 @@ export interface PlayResult {
   maxExScore: number;
   accuracy: number;      // 0 ~ 100%
   maxCombo: number;
+  maxBaseCombo?: number;
+  feverEnabled?: boolean;
+  maxFeverLevel?: 1 | 2 | 3 | 4 | 5;
+  feverTriggerCount?: number;
   totalNotes: number;
   counts: JudgeCounts;
   fastCount: number;

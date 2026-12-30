@@ -1,4 +1,5 @@
 import type { ChartNote, PulseChart } from '../types/chart';
+import { FeverController, type FeverJudgeResult } from './FeverController';
 import { computeRobustTimingStats } from './OffsetDiagnostics';
 import type {
   ClearRank,
@@ -70,6 +71,8 @@ export class GameEngine {
   public readonly missLimit: number;
   public readonly judgePreset: JudgeTimingPreset;
   public readonly autoScratch: boolean;
+  public readonly fever: FeverController;
+  public lastFeverEvent: FeverJudgeResult | null = null;
   private readonly trackDropEvents: boolean;
   public readonly windows: JudgeWindowConfig;
   public readonly notes: RuntimeNote[];
@@ -79,6 +82,9 @@ export class GameEngine {
   public exScore = 0;
   public combo = 0;
   public maxCombo = 0;
+  /** Unmultiplied hit streak used strictly for FULL COMBO checks regardless of FEVER. */
+  public baseCombo = 0;
+  public maxBaseCombo = 0;
   public gauge: number;
   public missUsed = 0;
   public failedOut = false;
@@ -138,7 +144,8 @@ export class GameEngine {
     gaugeMode: GaugeMode = 'bm98-normal',
     survivalMissLimit = 15,
     judgePreset: JudgeTimingPreset = 'relaxed',
-    autoScratch = false
+    autoScratch = false,
+    feverEnabled = false
   ) {
     this.chart = chart;
     this.gaugeMode = gaugeMode;
@@ -163,6 +170,7 @@ export class GameEngine {
         : 20;
 
     this.totalJudgeUnits = this.recomputeTotalJudgeUnits();
+    this.fever = new FeverController(feverEnabled, this.totalJudgeUnits);
     this.gaugeHistory.push({ progress: 0, value: this.gauge });
   }
 
@@ -457,17 +465,20 @@ export class GameEngine {
       }
     }
 
-    // Combo 與 EX Score
-    if (grade === 'P-GREAT') {
-      this.combo++;
-      this.exScore += 2;
-    } else if (grade === 'GREAT') {
-      this.combo++;
-      this.exScore += 1;
-    } else if (grade === 'GOOD') {
-      this.combo++;
+    // Combo、FEVER 倍率與 EX Score
+    const feverRes = this.fever.onJudge(grade, visualNowMs);
+    this.lastFeverEvent = feverRes;
+    if (grade === 'P-GREAT' || grade === 'GREAT' || grade === 'GOOD') {
+      this.baseCombo++;
+      if (this.baseCombo > this.maxBaseCombo) {
+        this.maxBaseCombo = this.baseCombo;
+      }
+      this.combo += feverRes.multiplier;
+      if (grade === 'P-GREAT') this.exScore += 2;
+      else if (grade === 'GREAT') this.exScore += 1;
     } else {
       this.combo = 0;
+      this.baseCombo = 0;
     }
 
     if (this.combo > this.maxCombo) {
@@ -621,7 +632,7 @@ export class GameEngine {
       !this.failedOut &&
       this.counts.BAD === 0 &&
       this.counts.POOR === 0 &&
-      this.maxCombo >= this.totalJudgeUnits;
+      this.maxBaseCombo >= this.totalJudgeUnits;
 
     return {
       chartId: this.chart.id,
@@ -635,6 +646,10 @@ export class GameEngine {
       maxExScore,
       accuracy: finalAcc,
       maxCombo: this.maxCombo,
+      maxBaseCombo: this.maxBaseCombo,
+      feverEnabled: this.fever.enabled,
+      maxFeverLevel: this.fever.maxLevel,
+      feverTriggerCount: this.fever.triggerCount,
       totalNotes: this.totalJudgeUnits,
       counts: { ...this.counts },
       fastCount: this.fastCount,

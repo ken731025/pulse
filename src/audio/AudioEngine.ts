@@ -881,6 +881,59 @@ export class AudioEngine {
     this.scratchBuffer = scrBuf;
   }
 
+  /**
+   * 輕量 FEVER 升階上行和弦合成音效（隨 x2..x5 提升音高，零外部音檔）
+   */
+  public playFeverLevelUp(level: number): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    const now = this.ctx.currentTime;
+    const rootFreqs = [440, 523.25, 659.25, 783.99, 1046.5];
+    const root = rootFreqs[Math.max(0, Math.min(4, Math.round(level) - 1))];
+    const chord = [root, root * 1.25, root * 1.5];
+    chord.forEach((freq, idx) => {
+      try {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = level >= 5 ? 'triangle' : 'sine';
+        const start = now + idx * 0.032;
+        osc.frequency.setValueAtTime(freq, start);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.04, start + 0.14);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.085 * this.masterVolume, start + 0.014);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+        osc.connect(gain);
+        gain.connect(this.ctx!.destination);
+        osc.start(start);
+        osc.stop(start + 0.26);
+      } catch {
+        // ignore audio errors during teardown
+      }
+    });
+  }
+
+  /**
+   * 輕量 FEVER 中斷下行提示音（短促不蓋過音樂）
+   */
+  public playFeverBreak(): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(260, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.14);
+      gain.gain.setValueAtTime(0.045 * this.masterVolume, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } catch {
+      // ignore audio errors
+    }
+  }
+
   public dispose(): void {
     this.stop();
     if (this.stateChangeBoundCtx) {
