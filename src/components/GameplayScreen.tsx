@@ -313,6 +313,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const chronoOverclockBarRef = useRef<HTMLDivElement | null>(null);
   const feverEdgeOverlayRef = useRef<HTMLDivElement | null>(null);
   const feverBarRef = useRef<HTMLDivElement | null>(null);
+  const feverShimmerRef = useRef<HTMLDivElement | null>(null);
   const feverLabelRef = useRef<HTMLSpanElement | null>(null);
   const feverPctRef = useRef<HTMLSpanElement | null>(null);
   const reducedMotionRef = useRef<boolean>(
@@ -1408,6 +1409,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 feverBarRef.current.style.background = isMax
                   ? 'linear-gradient(90deg, #f97316 0%, #facc15 50%, #fef08a 100%)'
                   : `linear-gradient(90deg, ${fStyle.level >= 2 ? fStyle.primary : '#38bdf8'} 0%, ${nextStyle.primary} 100%)`;
+              }
+              if (feverShimmerRef.current) {
+                const activeShimmer = fSnap.level >= 2 && !reducedMotionRef.current;
+                feverShimmerRef.current.style.display = activeShimmer ? 'block' : 'none';
+                feverShimmerRef.current.className = isMax
+                  ? 'fever-bar-shimmer fever-bar-shimmer-max'
+                  : 'fever-bar-shimmer';
               }
               if (feverLabelRef.current) {
                 feverLabelRef.current.textContent = isMax
@@ -3354,11 +3362,19 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               <div
                 ref={feverBarRef}
                 style={{
+                  position: 'relative',
+                  overflow: 'hidden',
                   width: '0%',
                   height: '100%',
                   background: 'linear-gradient(90deg, #38bdf8 0%, #22d3ee 100%)',
                 }}
-              />
+              >
+                <div
+                  ref={feverShimmerRef}
+                  className="fever-bar-shimmer"
+                  style={{ display: 'none' }}
+                />
+              </div>
               <div
                 style={{
                   position: 'absolute',

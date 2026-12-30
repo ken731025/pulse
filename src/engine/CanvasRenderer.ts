@@ -1135,6 +1135,11 @@ export class CanvasRenderer {
       this.addDirtyRect(grp.x - 16, layout.trackTop - 12, grp.w + 32, grpTotalH + 26, width, height);
     }
 
+    // 0b. FEVER 舞台斜向探照雷射光束（繪製於軌道背後，零 shadowBlur、絕不遮擋音符）
+    if (engine.fever.enabled && engine.fever.level >= 2 && chronoState === 'normal') {
+      this.drawFeverStageBeams(ctx, engine, songTimeMs, visualNowMs, width, height);
+    }
+
     // 1. 繪製軌道靜態背板、外框與分隔線（優先使用離屏快取貼圖，每組僅 1 次 drawImage）
     const patternOpacity = settings.lanePatternOpacity ?? 1;
     const staticCaches = this.ensureStaticGroupCaches(
@@ -1386,6 +1391,7 @@ export class CanvasRenderer {
         trackHeight,
         engine,
         chronoState,
+        songTimeMs,
         visualNowMs,
         width,
         height
@@ -1593,7 +1599,7 @@ export class CanvasRenderer {
       : layout.judgeY - (layout.isCompactHeight ? 72 : 96);
 
     // 登記判定文字完整髒矩形（覆蓋最大彈跳倍率與 FAST/SLOW + COMBO + FEVER 升階浮字）
-    this.addDirtyRect(cx - 175, cy - 84, 350, 152, canvasW, canvasH);
+    this.addDirtyRect(cx - 175, cy - 86, 350, 168, canvasW, canvasH);
 
     const colors = JUDGE_COLORS[judge.grade];
     const flash = judge.grade === 'P-GREAT' && Math.floor(visualNowMs / 45) % 2 === 0;
@@ -1629,16 +1635,17 @@ export class CanvasRenderer {
       ctx.lineWidth = feverActive ? 5 : 4;
       ctx.font = `900 ${feverActive ? (fever.level >= 5 ? 27 : 25) : 22}px Orbitron, sans-serif`;
       const comboText = `${engine.combo} COMBO`;
-      ctx.strokeText(comboText, 0, 30);
+      const comboY = feverActive ? 40 : 30;
+      ctx.strokeText(comboText, 0, comboY);
       ctx.fillStyle = feverActive ? feverStyle.text : '#f8fafc';
-      ctx.fillText(comboText, 0, 30);
+      ctx.fillText(comboText, 0, comboY);
 
       if (feverActive) {
         const badgeText = fever.level >= 5 ? 'MAX FEVER x5' : `FEVER x${fever.level}`;
         ctx.font = '900 10.5px Orbitron, sans-serif';
         const bw = ctx.measureText(badgeText).width + 18;
         const bx = -bw / 2;
-        const by = 42;
+        const by = comboY + 11;
         ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
         ctx.fillRect(bx, by, bw, 17);
         ctx.strokeStyle = feverStyle.primary;
@@ -1864,12 +1871,64 @@ export class CanvasRenderer {
   }
 
   /**
-   * 繪製 DJMAX 風格 5 層炫砲 FEVER 特效（零 shadowBlur、零 GC 配置）：
-   * 1. 軌道內側柔和極光流帶（維持音符 100% 清晰）
-   * 2. 判定線雙向超頻能量光點
-   * 3. 雙層脈衝霓虹框 + 上升火焰光軌與菱形星塵
-   * 4. 升階雙圈衝擊波 + 12 道放射雷射線 / 失誤紅裂碎片
-   * 5. 視線區醒目水平 FEVER 充能條
+   * 繪製 FEVER 持續期間的舞台斜向探照雷射光束（隨 BPM 節拍擺動與呼吸，繪製在軌道背後零干擾）
+   */
+  private drawFeverStageBeams(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    songTimeMs: number,
+    visualNowMs: number,
+    canvasW: number,
+    canvasH: number
+  ): void {
+    const snap = engine.fever.getSnapshot();
+    if (!snap.enabled || snap.level < 2) return;
+
+    const isMax = snap.level >= 5;
+    const style = FEVER_TIER_STYLES[snap.level];
+    const beatMs = 60_000 / Math.max(60, engine.chart.bpm || 128);
+    const beatPhase = (((songTimeMs % beatMs) + beatMs) % beatMs) / beatMs;
+    const beatKick = Math.pow(1 - beatPhase, 2.2);
+    const beamCount = isMax ? 6 : snap.level >= 4 ? 4 : 2;
+    const prismRgb = ['250, 204, 21', '251, 146, 60', '244, 114, 182', '56, 189, 248'];
+
+    // Full viewport dirty-rect registration so sweeping beams leave zero trails
+    this.addDirtyRect(0, 0, canvasW, canvasH, canvasW, canvasH);
+
+    ctx.save();
+    for (let i = 0; i < beamCount; i++) {
+      const fromLeft = i % 2 === 0;
+      const originX = fromLeft ? canvasW * (0.04 + (i * 0.03) % 0.16) : canvasW * (0.96 - (i * 0.03) % 0.16);
+      const originY = i < 4 ? canvasH : 0;
+      const baseAngle = fromLeft ? -Math.PI * 0.28 : -Math.PI * 0.72;
+      const topFlip = originY === 0 ? -1 : 1;
+      const sway = Math.sin(visualNowMs * (isMax ? 0.0014 : 0.00095) + i * 1.65) * 0.24;
+      const ang = (originY === 0 ? Math.PI - baseAngle : baseAngle) + sway * topFlip;
+      const len = Math.hypot(canvasW, canvasH) * 1.05;
+      const spread = (isMax ? 0.115 : 0.09) + beatKick * 0.03;
+
+      const rgb = isMax && i >= 2 ? prismRgb[i % prismRgb.length] : style.glowRgb;
+      const alpha = (0.055 + snap.level * 0.01 + beatKick * (isMax ? 0.095 : 0.065));
+
+      ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.lineTo(originX + Math.cos(ang - spread) * len, originY + Math.sin(ang - spread) * len);
+      ctx.lineTo(originX + Math.cos(ang + spread) * len, originY + Math.sin(ang + spread) * len);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 繪製 DJMAX 風格 6 層持續動畫 FEVER 特效（零 shadowBlur、零 GC 配置）：
+   * - 軌道內側柔和極光流帶（維持音符 100% 清晰）
+   * - 雙側 BPM 節拍同步動態頻譜柱
+   * - 判定線雙向奔馳光點 + 每拍擴散能量波環
+   * - 邊框高速跑馬燈流光 + 上升火焰光軌與菱形星塵 + 高速流線
+   * - 升階雙圈衝擊波 + 放射雷射 / 失誤紅裂碎片
+   * - 視線區醒目水平 FEVER 充能條（含深色底襯）
    */
   private drawFeverTrackEffects(
     ctx: CanvasRenderingContext2D,
@@ -1878,6 +1937,7 @@ export class CanvasRenderer {
     trackHeight: number,
     engine: GameEngine,
     chronoState: ChronoState,
+    songTimeMs: number,
     visualNowMs: number,
     canvasW: number,
     canvasH: number
@@ -1891,6 +1951,9 @@ export class CanvasRenderer {
     const style = FEVER_TIER_STYLES[snap.level];
     const nextStyle = FEVER_TIER_STYLES[Math.min(5, snap.level + 1) as 1 | 2 | 3 | 4 | 5];
     const isMax = snap.level >= 5;
+    const beatMs = 60_000 / Math.max(60, engine.chart.bpm || 128);
+    const beatPhase = (((songTimeMs % beatMs) + beatMs) % beatMs) / beatMs;
+    const beatKick = Math.pow(1 - beatPhase, 2.2);
     const pulse = 0.72 + 0.28 * Math.sin(visualNowMs / (isMax ? 88 : 132));
     const lvlUpAge = visualNowMs - snap.lastLevelUpMs;
     const lvlActive = snap.level >= 2 && lvlUpAge >= 0 && lvlUpAge < 760;
@@ -1900,6 +1963,7 @@ export class CanvasRenderer {
     const breakActive = breakAge >= 0 && breakAge < 380;
     const breakP = breakActive ? breakAge / 380 : 1;
     const fillRatio = isMax ? 1 : snap.gauge01;
+    const prismRgb = ['250, 204, 21', '251, 146, 60', '244, 114, 182', '56, 189, 248'];
 
     // Slight bump right after hitting a note while in x3+ Fever
     const lastHitAge = engine.lastJudge ? visualNowMs - engine.lastJudge.timestampMs : 999;
@@ -1912,77 +1976,132 @@ export class CanvasRenderer {
     for (let gi = 0; gi < groups.length; gi++) {
       const grp = groups[gi];
 
-      // Layer 1 & 2 & 3: Active Fever Aura, Aurora Sweep, Judge Overdrive & Rising Embers
-      if (chronoState === 'normal' && snap.level >= 2) {
-        const extraPad = 10;
+      // Active Continuous Fever Effects (yields spotlight/border color to chronoState when active)
+      if (snap.level >= 2) {
+        const extraPad = layout.isPortraitMobile ? 12 : 28;
         this.addDirtyRect(grp.x - extraPad, topY - extraPad, grp.w + extraPad * 2, totalH + extraPad * 2, canvasW, canvasH);
 
-        // Layer 1: Subtle moving vertical aurora sweep (kept <= 0.085 alpha so notes stay razor-sharp)
-        const sweepY = topY + ((visualNowMs * (isMax ? 0.26 : 0.16) + gi * 90) % Math.max(40, trackHeight));
-        const bandH = Math.min(110, Math.max(44, trackHeight * 0.24));
-        const washA = (0.045 + snap.level * 0.008 + lvlFlash * 0.14) * pulse;
-        ctx.fillStyle = `rgba(${style.glowRgb}, ${washA.toFixed(3)})`;
-        ctx.fillRect(grp.x + 1, topY, Math.max(1, grp.w - 2), trackHeight);
+        // Layer B: Continuous Beat-Synced Side Equalizer Bars (renders cleanly even during chronoWarp!)
+        const eqCount = isMax ? 12 : snap.level >= 4 ? 10 : snap.level >= 3 ? 8 : 6;
+        const eqSlotH = Math.max(10, (trackHeight - 24) / eqCount);
+        const eqMaxW = layout.isPortraitMobile ? 8 : 22;
+        for (let ei = 0; ei < eqCount; ei++) {
+          const wave = 0.5 + 0.5 * Math.sin(visualNowMs * (0.0045 + ei * 0.0007) + ei * 1.3 + gi);
+          const lenFactor = Math.min(1, 0.18 + wave * 0.52 + beatKick * 0.45);
+          const bw = Math.max(2, Math.round(eqMaxW * lenFactor));
+          const by = topY + 12 + ei * eqSlotH;
+          const bh = Math.max(3, Math.round(eqSlotH * 0.58));
+          const barRgb = isMax && ei % 3 === 0 ? prismRgb[(ei + Math.floor(visualNowMs / 280)) % prismRgb.length] : style.glowRgb;
+          ctx.fillStyle = `rgba(${barRgb}, ${(0.42 + beatKick * 0.38).toFixed(3)})`;
+          ctx.fillRect(grp.x - bw - 3, by, bw, bh);
+          ctx.fillRect(grp.x + grp.w + 3, by, bw, bh);
+          // Crisp white peak tip
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.55 + beatKick * 0.4).toFixed(3)})`;
+          ctx.fillRect(grp.x - bw - 4, by, 1.5, bh);
+          ctx.fillRect(grp.x + grp.w + bw + 2.5, by, 1.5, bh);
+        }
 
-        ctx.fillStyle = `rgba(${style.glowRgb}, ${(washA * 1.45).toFixed(3)})`;
-        ctx.fillRect(grp.x + 1, Math.max(topY, sweepY - bandH / 2), Math.max(1, grp.w - 2), Math.min(bandH, layout.judgeY - Math.max(topY, sweepY - bandH / 2)));
+        if (chronoState === 'normal') {
+          // Layer 1: Subtle moving vertical aurora sweep (kept <= 0.09 alpha so notes stay razor-sharp)
+          const sweepY = topY + ((visualNowMs * (isMax ? 0.28 : 0.17) + gi * 90) % Math.max(40, trackHeight));
+          const bandH = Math.min(120, Math.max(44, trackHeight * 0.26));
+          const washA = (0.045 + snap.level * 0.007 + beatKick * 0.03 + lvlFlash * 0.14) * pulse;
+          ctx.fillStyle = `rgba(${style.glowRgb}, ${washA.toFixed(3)})`;
+          ctx.fillRect(grp.x + 1, topY, Math.max(1, grp.w - 2), trackHeight);
 
-        // Outer neon double-stroke border
-        const outerAlpha = (0.24 + snap.level * 0.075 + lvlFlash * 0.4 + hitKick) * pulse;
-        ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.95, outerAlpha).toFixed(3)})`;
-        ctx.lineWidth = isMax ? 8 : 5 + snap.level * 0.4;
-        ctx.strokeRect(grp.x - 1.5, topY - 1.5, grp.w + 3, totalH + 3);
+          ctx.fillStyle = `rgba(${style.glowRgb}, ${(washA * 1.5).toFixed(3)})`;
+          ctx.fillRect(grp.x + 1, Math.max(topY, sweepY - bandH / 2), Math.max(1, grp.w - 2), Math.min(bandH, layout.judgeY - Math.max(topY, sweepY - bandH / 2)));
 
-        ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(1, 0.62 + snap.level * 0.08 + lvlFlash * 0.3 + hitKick).toFixed(3)})`;
-        ctx.lineWidth = isMax ? 2.5 : 2;
-        ctx.strokeRect(grp.x, topY, grp.w, totalH);
+          // Outer neon double-stroke border pulsing on beat
+          const outerAlpha = (0.24 + snap.level * 0.07 + beatKick * 0.22 + lvlFlash * 0.4 + hitKick) * pulse;
+          ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.96, outerAlpha).toFixed(3)})`;
+          ctx.lineWidth = (isMax ? 8 : 5 + snap.level * 0.4) + beatKick * 2.5;
+          ctx.strokeRect(grp.x - 1.5, topY - 1.5, grp.w + 3, totalH + 3);
 
-        // Layer 2: Judge Line Overdrive racing dual energy pulses
-        const wavePhase = (visualNowMs * (isMax ? 0.0028 : 0.0018)) % 1;
-        const halfW = grp.w / 2;
-        const pulseXOffset = wavePhase * halfW;
-        const dotW = isMax ? 26 : 18;
-        ctx.fillStyle = `rgba(${style.glowRgb}, ${(0.88 * pulse).toFixed(3)})`;
-        ctx.fillRect(Math.max(grp.x, grp.x + halfW - pulseXOffset - dotW / 2), layout.judgeY - 4, dotW, 8);
-        ctx.fillRect(Math.min(grp.x + grp.w - dotW, grp.x + halfW + pulseXOffset - dotW / 2), layout.judgeY - 4, dotW, 8);
-        ctx.fillStyle = `rgba(255, 255, 255, ${(0.85 * pulse).toFixed(3)})`;
-        ctx.fillRect(Math.max(grp.x, grp.x + halfW - pulseXOffset - dotW * 0.28), layout.judgeY - 2, dotW * 0.56, 4);
-        ctx.fillRect(Math.min(grp.x + grp.w - dotW * 0.56, grp.x + halfW + pulseXOffset - dotW * 0.28), layout.judgeY - 2, dotW * 0.56, 4);
+          ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(1, 0.62 + snap.level * 0.08 + lvlFlash * 0.3 + hitKick).toFixed(3)})`;
+          ctx.lineWidth = isMax ? 2.5 : 2;
+          ctx.strokeRect(grp.x, topY, grp.w, totalH);
 
-        // Layer 3: Escalating rising neon streaks + diamond embers on both edges
-        const sparkCount = isMax ? 10 : snap.level >= 4 ? 7 : snap.level >= 3 ? 5 : 3;
-        for (let i = 0; i < sparkCount; i++) {
-          const speed = (isMax ? 0.0019 : 0.00115 + snap.level * 0.00018);
-          const phase = (visualNowMs * speed + i / sparkCount) % 1;
-          const sy = topY + totalH - phase * totalH;
-          const a = Math.sin(phase * Math.PI) * (0.52 + snap.level * 0.08) * pulse;
-          const drift = Math.sin(phase * Math.PI * 3 + i * 2.1) * (isMax ? 5 : 3);
-          const streakH = (isMax ? 18 : 11) * (1 - phase * 0.35);
+          // Layer D: Marquee chase lights racing continuously around the track frame perimeter
+          const perim = (grp.w + totalH) * 2;
+          const chaseCount = isMax ? 4 : snap.level >= 4 ? 3 : snap.level >= 3 ? 2 : 1;
+          const chaseSpeed = isMax ? 0.56 : 0.32 + snap.level * 0.05;
+          const segLen = isMax ? 42 : 30;
+          for (let ci = 0; ci < chaseCount; ci++) {
+            const dist = (visualNowMs * chaseSpeed + (ci / chaseCount) * perim) % perim;
+            const cRgb = isMax ? prismRgb[(ci + Math.floor(visualNowMs / 240)) % prismRgb.length] : '255, 255, 255';
+            ctx.fillStyle = `rgba(${cRgb}, ${(0.88 * pulse).toFixed(3)})`;
+            if (dist < grp.w) {
+              ctx.fillRect(grp.x + dist - segLen / 2, topY - 2, segLen, 4);
+            } else if (dist < grp.w + totalH) {
+              ctx.fillRect(grp.x + grp.w - 2, topY + (dist - grp.w) - segLen / 2, 4, segLen);
+            } else if (dist < grp.w * 2 + totalH) {
+              ctx.fillRect(grp.x + grp.w - (dist - grp.w - totalH) - segLen / 2, topY + totalH - 2, segLen, 4);
+            } else {
+              ctx.fillRect(grp.x - 2, topY + totalH - (dist - grp.w * 2 - totalH) - segLen / 2, 4, segLen);
+            }
+          }
 
-          ctx.fillStyle = i % 3 === 0 ? `rgba(255, 255, 255, ${(a * 0.85).toFixed(3)})` : `rgba(${style.glowRgb}, ${a.toFixed(3)})`;
-          ctx.fillRect(grp.x - 2 + drift, sy - streakH, 2.5, streakH);
-          ctx.fillRect(grp.x + grp.w - 0.5 - drift, sy - streakH, 2.5, streakH);
+          // Layer 2: Judge Line Overdrive racing dual energy pulses
+          const wavePhase = (visualNowMs * (isMax ? 0.0029 : 0.0019)) % 1;
+          const halfW = grp.w / 2;
+          const pulseXOffset = wavePhase * halfW;
+          const dotW = (isMax ? 28 : 18) + beatKick * 10;
+          ctx.fillStyle = `rgba(${style.glowRgb}, ${(0.88 * pulse).toFixed(3)})`;
+          ctx.fillRect(Math.max(grp.x, grp.x + halfW - pulseXOffset - dotW / 2), layout.judgeY - 4, dotW, 8);
+          ctx.fillRect(Math.min(grp.x + grp.w - dotW, grp.x + halfW + pulseXOffset - dotW / 2), layout.judgeY - 4, dotW, 8);
+          ctx.fillStyle = `rgba(255, 255, 255, ${(0.9 * pulse).toFixed(3)})`;
+          ctx.fillRect(Math.max(grp.x, grp.x + halfW - pulseXOffset - dotW * 0.28), layout.judgeY - 2, dotW * 0.56, 4);
+          ctx.fillRect(Math.min(grp.x + grp.w - dotW * 0.56, grp.x + halfW + pulseXOffset - dotW * 0.28), layout.judgeY - 2, dotW * 0.56, 4);
 
-          // Diamond ember tip on alternate particles
-          if (i % 2 === 0) {
-            const dR = isMax ? 4.2 : 3;
-            const lx = grp.x - 1 + drift;
-            const rx = grp.x + grp.w + 1 - drift;
-            ctx.beginPath();
-            ctx.moveTo(lx, sy - streakH - dR);
-            ctx.lineTo(lx + dR, sy - streakH);
-            ctx.lineTo(lx, sy - streakH + dR);
-            ctx.lineTo(lx - dR, sy - streakH);
-            ctx.closePath();
-            ctx.fill();
+          // Layer C: Continuous Beat-Expanding Pulse Ring from Judge Line center
+          const ringR = 12 + beatPhase * Math.min(grp.w * 0.52, 110);
+          const ringAlpha = Math.max(0, (1 - beatPhase) * (isMax ? 0.52 : 0.34));
+          ctx.strokeStyle = `rgba(${style.glowRgb}, ${ringAlpha.toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, (1 - beatPhase) * (isMax ? 4 : 2.5));
+          ctx.beginPath();
+          ctx.ellipse(grp.x + halfW, layout.judgeY, ringR, ringR * 0.32, 0, 0, Math.PI * 2);
+          ctx.stroke();
 
-            ctx.beginPath();
-            ctx.moveTo(rx, sy - streakH - dR);
-            ctx.lineTo(rx + dR, sy - streakH);
-            ctx.lineTo(rx, sy - streakH + dR);
-            ctx.lineTo(rx - dR, sy - streakH);
-            ctx.closePath();
-            ctx.fill();
+          // Layer E: Continuous outer high-speed lines & rising diamond embers
+          const sparkCount = isMax ? 14 : snap.level >= 4 ? 10 : snap.level >= 3 ? 7 : 4;
+          for (let i = 0; i < sparkCount; i++) {
+            const speed = (isMax ? 0.0022 : 0.00125 + snap.level * 0.00022);
+            const phase = (visualNowMs * speed + i / sparkCount) % 1;
+            const sy = topY + totalH - phase * totalH;
+            const a = Math.sin(phase * Math.PI) * (0.55 + snap.level * 0.08) * pulse;
+            const drift = Math.sin(phase * Math.PI * 3 + i * 2.1) * (isMax ? 7 : 4);
+            const streakH = (isMax ? 24 : 14) * (1 - phase * 0.25);
+
+            const spRgb = isMax && i % 3 === 1
+              ? prismRgb[(i + Math.floor(visualNowMs / 220)) % prismRgb.length]
+              : i % 3 === 0
+              ? '255, 255, 255'
+              : style.glowRgb;
+            ctx.fillStyle = `rgba(${spRgb}, ${a.toFixed(3)})`;
+            ctx.fillRect(grp.x - 3 + drift, sy - streakH, 2.5, streakH);
+            ctx.fillRect(grp.x + grp.w + 0.5 - drift, sy - streakH, 2.5, streakH);
+
+            if (i % 2 === 0) {
+              const dR = isMax ? 4.6 : 3.2;
+              const lx = grp.x - 2 + drift;
+              const rx = grp.x + grp.w + 2 - drift;
+              ctx.beginPath();
+              ctx.moveTo(lx, sy - streakH - dR);
+              ctx.lineTo(lx + dR, sy - streakH);
+              ctx.lineTo(lx, sy - streakH + dR);
+              ctx.lineTo(lx - dR, sy - streakH);
+              ctx.closePath();
+              ctx.fill();
+
+              ctx.beginPath();
+              ctx.moveTo(rx, sy - streakH - dR);
+              ctx.lineTo(rx + dR, sy - streakH);
+              ctx.lineTo(rx, sy - streakH + dR);
+              ctx.lineTo(rx - dR, sy - streakH);
+              ctx.closePath();
+              ctx.fill();
+            }
           }
         }
       }

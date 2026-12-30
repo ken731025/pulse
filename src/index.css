@@ -779,3 +779,40 @@ select {
 .shutter-card {
   animation: shutterCardPop 0.28s ease-out 0.26s both;
 }
+
+/* FEVER 持續期間 HUD 進度條純 GPU 滑動流光（僅 transform，零 Repaint / 零 React 重渲染） */
+@keyframes pulse-fever-shimmer {
+  0% {
+    transform: translate3d(-110%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+  }
+}
+
+.fever-bar-shimmer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  will-change: transform;
+  animation: pulse-fever-shimmer 1.15s linear infinite;
+}
+
+.fever-bar-shimmer-max {
+  animation-duration: 0.65s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fever-bar-shimmer {
+    animation: none;
+    opacity: 0;
+  }
+}

@@ -180,6 +180,16 @@ describe('GameEngine FEVER integration', () => {
     renderer.render(ctx as unknown as CanvasRenderingContext2D, 402, 874, engine, settings, 3150, 3150, 0.016);
     renderer.render(ctx as unknown as CanvasRenderingContext2D, 1366, 768, engine, settings, 3800, 3800, 0.016);
 
+    // Force MAX FEVER x5 sustained well AFTER level-up burst (lvlUpAge > 2000ms) across multiple beats
+    engine.fever.level = 5;
+    engine.fever.gauge = 100;
+    engine.fever.lastLevelUpMs = 1000;
+    const fillRectCallsBefore = noop.mock.calls.length;
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 1366, 768, engine, settings, 3000, 3000, 0.016);
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 1366, 768, engine, settings, 3250, 3250, 0.016);
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 402, 874, engine, settings, 3400, 3400, 0.016);
+    expect(noop.mock.calls.length).toBeGreaterThan(fillRectCallsBefore + 50);
+
     // Force break shatter effect
     engine.fever.level = 1;
     engine.fever.gauge = 0;
