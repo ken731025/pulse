@@ -36,7 +36,6 @@ import {
 import {
   CoopTracker,
   getVersusKeyToPlayerLane,
-  mapTabletopTouch,
 } from '../engine/CoopPartyManager';
 import { assignCrossBridgeOrigins } from '../engine/CrossNotePlanner';
 import { DropHitController } from '../engine/DropHitController';
@@ -44,6 +43,12 @@ import { GameEngine } from '../engine/GameEngine';
 import { analyzeTimingDeltas } from '../engine/OffsetDiagnostics';
 import { ProceduralBga } from '../engine/ProceduralBga';
 import { triggerHaptic } from '../input/HapticsController';
+import {
+  computeTouchGroups,
+  hitTestLaneTarget,
+  isPointWithinLaneHysteresis,
+  SCRATCH_UNLOCK_DX_PX,
+} from '../input/TouchHitTest';
 import { TurntableController } from '../input/TurntableController';
 import type { GhostChallengePayload } from '../social/ShareCodec';
 import type { ChartNote, LayoutMode, PulseChart } from '../types/chart';
@@ -128,6 +133,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const onlineSentFailRef = useRef(false);
   const origLaneByNoteIdRef = useRef<Map<string, number>>(new Map());
   const reverseLaneMapRef = useRef<Map<number, number>>(new Map());
+  const gameRootRef = useRef<HTMLDivElement | null>(null);
+  const touchDebugElRef = useRef<HTMLDivElement | null>(null);
+  const touchDebugEnabled =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('touchDebug') === '1';
+  const touchDebugStatsRef = useRef({
+    starts: 0,
+    hits: 0,
+    misses: 0,
+    cancels: 0,
+    last: '-',
+  });
+  const ytInteractiveRef = useRef(false);
+  const arcadeReadyRef = useRef(false);
   const trackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -268,6 +287,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       {
         player: 1 | 2;
         lane: number;
+        startX: number;
         startY: number;
         lastScratchY: number;
         lockedScratch?: boolean;
@@ -1228,28 +1248,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 setVideoRect(metrics.videoRect);
                 setCompactHud(metrics.isCompactHeight);
                 setPortraitMobile(metrics.isPortraitMobile);
-                if (activeParty === 'tabletop-180') {
-                  // 平板 180° 上下半場全觸控熱區，中間留出影片條以便點擊略過 YouTube 廣告
-                  const topH = curSettings.hideVideo
-                    ? Math.round(cssH / 2)
-                    : Math.max(40, Math.round(metrics.videoRect.y));
-                  const bottomTop = curSettings.hideVideo
-                    ? Math.round(cssH / 2)
-                    : Math.min(cssH - 40, Math.round(metrics.videoRect.y + metrics.videoRect.h));
-                  setTouchGroups([
-                    { x: 0, w: cssW, top: 0, height: topH },
-                    { x: 0, w: cssW, top: bottomTop, height: Math.max(40, cssH - bottomTop) },
-                  ]);
-                } else {
-                  setTouchGroups(
-                    metrics.groups.map((g) => ({
-                      x: Math.max(0, g.x - 16),
-                      w: g.w + 32,
-                      top: Math.max(0, metrics.trackTop - 10),
-                      height: metrics.judgeY - metrics.trackTop + metrics.keyDeckHeight + 36,
-                    }))
-                  );
-                }
+                setTouchGroups(
+                  computeTouchGroups(metrics, cssW, cssH, activeParty, curSettings.hideVideo)
+                );
               }
             }
           }
@@ -1797,11 +1798,28 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     };
   }, [isYouTube]);
 
-  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊、遲滯防長押斷開、5K+S 轉盤單指上下搓盤（零 Reflow）
-  const touchOverlayRef = useRef<HTMLDivElement | null>(null);
+  // iPhone / iPad 原生多點觸控（Multi-Touch）打擊、遲滯防長押斷開、5K+S 轉盤防誤鎖、全螢幕防手勢攔截（零 Reflow）
   useEffect(() => {
-    const overlay = touchOverlayRef.current;
-    if (!overlay) return;
+    const root = gameRootRef.current;
+    if (!root) return;
+
+    const updateTouchDebug = () => {
+      if (!touchDebugEnabled || !touchDebugElRef.current) return;
+      const s = touchDebugStatsRef.current;
+      touchDebugElRef.current.textContent =
+        `TOUCH S:${s.starts} H:${s.hits} M:${s.misses} C:${s.cancels} A:${activeTouchesRef.current.size} | ${s.last}`;
+    };
+
+    const isInteractiveTarget = (node: EventTarget | null): boolean => {
+      if (!(node instanceof Element)) return false;
+      if (node.closest('button, input, select, textarea, a, [role="button"], [data-touch-passthrough="true"]')) {
+        return true;
+      }
+      if (ytInteractiveRef.current && ytContainerRef.current?.contains(node)) {
+        return true;
+      }
+      return false;
+    };
 
     const hitTestTarget = (
       clientX: number,
@@ -1810,39 +1828,14 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       const rect = canvasRectRef.current;
       const x = clientX - rect.left;
       const y = clientY - rect.top;
-
-      // #5 平板 180° 對坐決鬥觸控映射（上半場鏡像 P2、下半場正向 P1）
-      if (settingsRef.current.partyMode === 'tabletop-180') {
-        return mapTabletopTouch(x, y, rect.width, rect.height, 4);
-      }
-
-      const metrics = layoutMetricsRef.current;
-      if (!metrics) return null;
-
-      if (y < metrics.trackTop - 12 || y > metrics.judgeY + metrics.keyDeckHeight + 36) {
-        return null;
-      }
-
-      const isSplitVersus = settingsRef.current.partyMode === 'versus-split';
-
-      for (const lg of metrics.lanes) {
-        if (x >= lg.x && x <= lg.x + lg.width) {
-          const player: 1 | 2 = isSplitVersus && lg.side === 'right' ? 2 : 1;
-          return { player, lane: lg.lane };
-        }
-      }
-
-      let closestTarget: { player: 1 | 2; lane: number } | null = null;
-      let closestDist = 22;
-      for (const lg of metrics.lanes) {
-        const dist = x < lg.x ? lg.x - x : x > lg.x + lg.width ? x - (lg.x + lg.width) : 0;
-        if (dist < closestDist) {
-          closestDist = dist;
-          const player: 1 | 2 = isSplitVersus && lg.side === 'right' ? 2 : 1;
-          closestTarget = { player, lane: lg.lane };
-        }
-      }
-      return closestTarget;
+      return hitTestLaneTarget(
+        x,
+        y,
+        rect.width,
+        rect.height,
+        layoutMetricsRef.current,
+        settingsRef.current.partyMode
+      );
     };
 
     const isScratchTarget = (target: { player: 1 | 2; lane: number }): boolean => {
@@ -1871,37 +1864,16 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       const rect = canvasRectRef.current;
       const x = clientX - rect.left;
       const y = clientY - rect.top;
-      const hysteresisPx = isLaneHoldingLong(prev.player, prev.lane) ? 18 : 12;
-
-      if (settingsRef.current.partyMode === 'tabletop-180') {
-        const halfH = rect.height / 2;
-        const inCorrectHalf =
-          prev.player === 2 ? y <= halfH + hysteresisPx : y >= halfH - hysteresisPx;
-        if (!inCorrectHalf) return false;
-        const laneW = rect.width / 4;
-        const visualCol = prev.player === 2 ? 3 - prev.lane : prev.lane;
-        const leftBound = visualCol * laneW;
-        const rightBound = (visualCol + 1) * laneW;
-        return x >= leftBound - hysteresisPx && x <= rightBound + hysteresisPx;
-      }
-
-      const metrics = layoutMetricsRef.current;
-      if (!metrics) return false;
-      if (
-        y < metrics.trackTop - 12 - hysteresisPx ||
-        y > metrics.judgeY + metrics.keyDeckHeight + 36 + hysteresisPx
-      ) {
-        return false;
-      }
-
-      const isSplitVersus = settingsRef.current.partyMode === 'versus-split';
-      for (const lg of metrics.lanes) {
-        const lgPlayer: 1 | 2 = isSplitVersus && lg.side === 'right' ? 2 : 1;
-        if (lgPlayer === prev.player && lg.lane === prev.lane) {
-          return x >= lg.x - hysteresisPx && x <= lg.x + lg.width + hysteresisPx;
-        }
-      }
-      return false;
+      return isPointWithinLaneHysteresis(
+        x,
+        y,
+        prev,
+        rect.width,
+        rect.height,
+        layoutMetricsRef.current,
+        settingsRef.current.partyMode,
+        isLaneHoldingLong(prev.player, prev.lane)
+      );
     };
 
     const isTargetHeldByOtherTouch = (
@@ -1917,18 +1889,28 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     };
 
     const onTouchStart = (e: TouchEvent) => {
-      if (pausedRef.current || finishedRef.current) return;
-      let handledAny = false;
+      if (!arcadeReadyRef.current || pausedRef.current || finishedRef.current) return;
+      if (isInteractiveTarget(e.target)) return;
+      // Always block Safari scroll / double-tap / 3-finger undo gestures during active gameplay.
+      e.preventDefault();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         const target = hitTestTarget(t.clientX, t.clientY);
+        if (touchDebugEnabled) {
+          touchDebugStatsRef.current.starts++;
+          if (target) touchDebugStatsRef.current.hits++;
+          else touchDebugStatsRef.current.misses++;
+          touchDebugStatsRef.current.last = `${Math.round(t.clientX)},${Math.round(t.clientY)} ${target ? `P${target.player}L${target.lane}` : 'MISS'}`;
+        }
         if (target) {
-          handledAny = true;
-          sharedAudioEngine.ensureContext();
+          if (!sharedAudioEngine.isContextRunning()) {
+            sharedAudioEngine.ensureContext();
+          }
           const lockedScratch = isScratchTarget(target);
           activeTouchesRef.current.set(t.identifier, {
             player: target.player,
             lane: target.lane,
+            startX: t.clientX,
             startY: t.clientY,
             lastScratchY: t.clientY,
             lockedScratch,
@@ -1936,27 +1918,48 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           triggerLaneDown(target.lane, target.player);
         }
       }
-      if (handledAny) {
-        e.preventDefault();
-      }
+      updateTouchDebug();
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (pausedRef.current || finishedRef.current) return;
-      if (activeTouchesRef.current.size === 0) return;
+      if (!arcadeReadyRef.current || pausedRef.current || finishedRef.current) return;
+      if (isInteractiveTarget(e.target) && activeTouchesRef.current.size === 0) return;
       e.preventDefault();
+      if (activeTouchesRef.current.size === 0) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         const prevTarget = activeTouchesRef.current.get(t.identifier);
         if (!prevTarget) continue;
 
-        // 5K+S 轉盤單指鎖定：手指落入轉盤即鎖定不誤觸相鄰鍵，每上下滑動 >= 24px 觸發雙向搓盤
+        // 5K+S 轉盤防誤鎖：垂直滑動照常搓盤；若未長押轉盤且明確橫向滑進鍵位區 >= 24px，允許切入相鄰鍵
         if (prevTarget.lockedScratch || isScratchTarget(prevTarget)) {
+          const dx = Math.abs(t.clientX - prevTarget.startX);
+          const candidate =
+            dx >= SCRATCH_UNLOCK_DX_PX && !isLaneHoldingLong(prevTarget.player, prevTarget.lane)
+              ? hitTestTarget(t.clientX, t.clientY)
+              : null;
+          if (candidate && !isScratchTarget(candidate)) {
+            if (!isTargetHeldByOtherTouch(prevTarget, t.identifier)) {
+              triggerLaneUp(prevTarget.lane, prevTarget.player);
+            }
+            activeTouchesRef.current.set(t.identifier, {
+              player: candidate.player,
+              lane: candidate.lane,
+              startX: t.clientX,
+              startY: t.clientY,
+              lastScratchY: t.clientY,
+              lockedScratch: false,
+            });
+            triggerLaneDown(candidate.lane, candidate.player);
+            continue;
+          }
           const dy = t.clientY - prevTarget.lastScratchY;
           if (Math.abs(dy) >= 24) {
             const dir: 1 | -1 = dy > 0 ? 1 : -1;
             prevTarget.lastScratchY = t.clientY;
-            sharedAudioEngine.ensureContext();
+            if (!sharedAudioEngine.isContextRunning()) {
+              sharedAudioEngine.ensureContext();
+            }
             triggerLaneDown(0, 1, true);
             engineRef.current?.applyScratchImpulse(dir, 1.2);
             sharedAudioEngine.playVinylScratchDirectional(dir);
@@ -1965,7 +1968,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           continue;
         }
 
-        // 一般鍵軌界遲滯緩衝（超出當前軌邊界超過 12px 才切鄰軌；長押 holding 時放寬至 18px）
+        // 放寬遲滯緩衝（一般鍵 20px、長押 holding 26px），避免快速連打指腹微滾誤放鍵
         if (isWithinHysteresis(t.clientX, t.clientY, prevTarget)) {
           continue;
         }
@@ -1983,6 +1986,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             activeTouchesRef.current.set(t.identifier, {
               player: nextTarget.player,
               lane: nextTarget.lane,
+              startX: t.clientX,
               startY: t.clientY,
               lastScratchY: t.clientY,
               lockedScratch: isScratchTarget(nextTarget),
@@ -1993,9 +1997,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           }
         }
       }
+      updateTouchDebug();
     };
 
-    const onTouchEnd = (e: TouchEvent) => {
+    const handleTouchFinish = (e: TouchEvent, isCancel: boolean) => {
+      if (isCancel && touchDebugEnabled) {
+        touchDebugStatsRef.current.cancels += e.changedTouches.length;
+      }
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         const prevTarget = activeTouchesRef.current.get(t.identifier);
@@ -2006,13 +2014,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           }
         }
       }
+      updateTouchDebug();
     };
 
+    const onTouchEnd = (e: TouchEvent) => handleTouchFinish(e, false);
+    const onTouchCancel = (e: TouchEvent) => handleTouchFinish(e, true);
+
     const onMouseDown = (e: MouseEvent) => {
-      if (pausedRef.current || finishedRef.current) return;
+      if (!arcadeReadyRef.current || pausedRef.current || finishedRef.current) return;
+      if (isInteractiveTarget(e.target)) return;
       const target = hitTestTarget(e.clientX, e.clientY);
       if (target) {
-        sharedAudioEngine.ensureContext();
+        if (!sharedAudioEngine.isContextRunning()) {
+          sharedAudioEngine.ensureContext();
+        }
         activeMouseLaneRef.current = target;
         triggerLaneDown(target.lane, target.player);
       }
@@ -2025,23 +2040,37 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
     };
 
-    overlay.addEventListener('touchstart', onTouchStart, { passive: false });
-    overlay.addEventListener('touchmove', onTouchMove, { passive: false });
-    overlay.addEventListener('touchend', onTouchEnd, { passive: false });
-    overlay.addEventListener('touchcancel', onTouchEnd, { passive: false });
-    overlay.addEventListener('mousedown', onMouseDown);
+    const blockGesture = (e: Event) => {
+      if (!arcadeReadyRef.current || pausedRef.current || finishedRef.current) return;
+      if (isInteractiveTarget(e.target)) return;
+      e.preventDefault();
+    };
+
+    root.addEventListener('touchstart', onTouchStart, { passive: false });
+    root.addEventListener('touchmove', onTouchMove, { passive: false });
+    root.addEventListener('touchend', onTouchEnd, { passive: false });
+    root.addEventListener('touchcancel', onTouchCancel, { passive: false });
+    root.addEventListener('mousedown', onMouseDown);
+    root.addEventListener('selectstart', blockGesture);
+    root.addEventListener('contextmenu', blockGesture);
+    root.addEventListener('gesturestart', blockGesture, { passive: false });
+    root.addEventListener('gesturechange', blockGesture, { passive: false });
     window.addEventListener('mouseup', onMouseUp);
 
     return () => {
       activeTouchesRef.current.clear();
-      overlay.removeEventListener('touchstart', onTouchStart);
-      overlay.removeEventListener('touchmove', onTouchMove);
-      overlay.removeEventListener('touchend', onTouchEnd);
-      overlay.removeEventListener('touchcancel', onTouchEnd);
-      overlay.removeEventListener('mousedown', onMouseDown);
+      root.removeEventListener('touchstart', onTouchStart);
+      root.removeEventListener('touchmove', onTouchMove);
+      root.removeEventListener('touchend', onTouchEnd);
+      root.removeEventListener('touchcancel', onTouchCancel);
+      root.removeEventListener('mousedown', onMouseDown);
+      root.removeEventListener('selectstart', blockGesture);
+      root.removeEventListener('contextmenu', blockGesture);
+      root.removeEventListener('gesturestart', blockGesture);
+      root.removeEventListener('gesturechange', blockGesture);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [chart, triggerLaneDown, triggerLaneUp]);
+  }, [chart, touchDebugEnabled, triggerLaneDown, triggerLaneUp]);
 
   const handleSwitchLayout = (mode: LayoutMode) => {
     onUpdateSettings({ ...settings, layoutMode: mode });
@@ -2063,6 +2092,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     ytStatus === 'loading' ||
     ytStatus === 'error' ||
     paused;
+  ytInteractiveRef.current = ytInteractive;
+  arcadeReadyRef.current = arcadeReady;
 
   useEffect(() => {
     if (!shouldUseNativeYouTubePlayer() || !chart.youtubeVideoId) return;
@@ -2085,12 +2116,18 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   return (
     <div
+      ref={gameRootRef}
       style={{
         position: 'relative',
         width: '100%',
         height: '100%',
         background: '#03050c',
         overflow: 'hidden',
+        touchAction: 'none',
+        overscrollBehavior: 'none',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
       }}
     >
       {/* 不可見的 Safe Area 像素探針，供 ResizeObserver 穩定轉出四邊安全區 px */}
@@ -2305,9 +2342,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         }}
       />
 
-      {/* 專屬軌道多點觸控熱區層：只覆蓋軌道區域，完全不擋中間 YouTube 影片的「略過廣告」按鈕！ */}
+      {/* 專屬軌道多點觸控熱區層：對齊 hitTestLaneTarget（延伸至螢幕底部），避免擋住 YouTube 廣告按鈕 */}
       <div
-        ref={touchOverlayRef}
         style={{
           position: 'absolute',
           inset: 0,
@@ -2603,6 +2639,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           background: 'linear-gradient(180deg, rgba(2,6,23,0.92), rgba(2,6,23,0.35))',
           borderBottom: '1px solid rgba(56,189,248,0.16)',
           zIndex: 15,
+          pointerEvents: 'none',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: compactHud ? 8 : 14, minWidth: 0 }}>
@@ -2613,6 +2650,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               padding: compactHud ? '6px 10px' : '6px 12px',
               fontSize: compactHud ? 11.5 : 12.5,
               flexShrink: 0,
+              pointerEvents: 'auto',
             }}
             onClick={(e) => {
               e.currentTarget.blur();
@@ -2688,6 +2726,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 padding: '4px 7px',
                 fontSize: 11,
                 justifyContent: 'center',
+                pointerEvents: 'auto',
               }}
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -2707,6 +2746,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               padding: compactHud || portraitMobile ? '4px 8px' : '5px 10px',
               fontSize: compactHud || portraitMobile ? 11 : 12,
               gap: 5,
+              pointerEvents: 'auto',
             }}
             onClick={(e) => {
               e.currentTarget.blur();
@@ -2725,7 +2765,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </button>
 
           {!portraitMobile && !settings.hideVideo && (
-            <div className="pill-toggle">
+            <div className="pill-toggle" style={{ pointerEvents: 'auto' }}>
               <button
                 style={compactHud ? { padding: '4px 8px', fontSize: 11 } : undefined}
                 className={settings.layoutMode === 'classic-left' ? 'active' : ''}
@@ -2760,6 +2800,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                   padding: compactHud ? '4px 7px' : '5px 10px',
                   fontSize: compactHud ? 10.5 : 11.5,
                   whiteSpace: 'nowrap',
+                  pointerEvents: 'auto',
                 }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -2999,6 +3040,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           justifyContent: 'space-between',
           gap: compactHud ? 12 : 24,
           zIndex: 15,
+          pointerEvents: 'none',
         }}
       >
         {/* 左側：Groove Gauge / SURVIVAL 剩餘生命格 / EX-HARD 紅血條 */}
@@ -3424,6 +3466,32 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           >
             READY... 雙手就位
           </div>
+        </div>
+      )}
+
+      {/* 觸控診斷小膠囊（僅 URL 帶 ?touchDebug=1 時顯示，零 React 重渲染、不擋點擊） */}
+      {touchDebugEnabled && (
+        <div
+          ref={touchDebugElRef}
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            top: 'calc(96px + env(safe-area-inset-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 50,
+            pointerEvents: 'none',
+            padding: '3px 10px',
+            borderRadius: 99,
+            background: 'rgba(2, 6, 23, 0.84)',
+            border: '1px solid rgba(34, 211, 238, 0.6)',
+            color: '#67e8f9',
+            fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+            fontSize: 10.5,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          TOUCH S:0 H:0 M:0 C:0 A:0 | -
         </div>
       )}
 

@@ -535,10 +535,10 @@ describe('CanvasRenderer Layout, BM98 Classic & Wide Touch Keys', () => {
     expect(widthRatioRight).toBeGreaterThanOrEqual(0.7);
     expect(widthRatioRight).toBeLessThanOrEqual(0.78);
 
-    // 貼左：safeLeft + 6；貼右：width - safeRight - 6 - totalW
-    expect(left.groups[0].x).toBe(safeArea.left + 6);
-    expect(right.groups[0].x).toBe(390 - safeArea.right - 6 - right.groups[0].w);
-    expect(right.groups[0].x + right.groups[0].w).toBe(390 - safeArea.right - 6);
+    // 貼左：safeLeft + 14；貼右：width - safeRight - 14 - totalW（避開 iPhone 16 Pro 窄邊框防誤觸區）
+    expect(left.groups[0].x).toBe(safeArea.left + 14);
+    expect(right.groups[0].x).toBe(390 - safeArea.right - 14 - right.groups[0].w);
+    expect(right.groups[0].x + right.groups[0].w).toBe(390 - safeArea.right - 14);
   });
 
   it('(d) judgeLineOffsetPx 正確抬升 judgeY 並夾限於 0..90px', () => {

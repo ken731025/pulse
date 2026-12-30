@@ -509,8 +509,9 @@ export class CanvasRenderer {
     // iPhone / 手機直向 與 摺疊機展開方形螢幕專屬模式：
     // 顯示影片時「上 16:9 寬影片 ＋ 下置中觸控軌」；隱藏影片時軌道向上延展佔滿全高！
     if (isPortraitMobile) {
-      const padLeft = safeLeft + 6;
-      const padRight = safeRight + 6;
+      // Keep outer lanes 14px clear of ultra-thin phone bezels (e.g. iPhone 16 Pro edge rejection)
+      const padLeft = safeLeft + 14;
+      const padRight = safeRight + 14;
       const availW = Math.max(200, width - padLeft - padRight);
       const maxVideoH = Math.round(height * (isFoldableSquare ? 0.36 : 0.31));
       const videoH = hideVideo ? 0 : Math.min(Math.round(availW * (9 / 16)), maxVideoH);
