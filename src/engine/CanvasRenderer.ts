@@ -1381,9 +1381,9 @@ export class CanvasRenderer {
     if (engine.fever.enabled) {
       this.drawFeverTrackEffects(
         ctx,
-        layout.groups,
-        layout.trackTop,
-        trackHeight + layout.keyDeckHeight,
+        layout,
+        settings,
+        trackHeight,
         engine,
         chronoState,
         visualNowMs,
@@ -1619,52 +1619,68 @@ export class CanvasRenderer {
       ctx.fillText(displayGrade, 0, 0);
     }
 
-    // Combo 數字（啟用 FEVER 且 >= x2 時同步染色並顯示倍率徽章）
+    // Combo 數字（啟用 FEVER 且 >= x2 時放大染色並顯示發光倍率膠囊）
     const fever = engine.fever;
     const feverActive = fever.enabled && fever.level >= 2;
     const feverStyle = FEVER_TIER_STYLES[fever.level];
     if (engine.combo >= 2) {
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
-      ctx.lineWidth = 4;
-      ctx.font = '900 22px Orbitron, sans-serif';
-      const comboText = feverActive ? `${engine.combo} COMBO` : `${engine.combo} COMBO`;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.88)';
+      ctx.lineWidth = feverActive ? 5 : 4;
+      ctx.font = `900 ${feverActive ? (fever.level >= 5 ? 27 : 25) : 22}px Orbitron, sans-serif`;
+      const comboText = `${engine.combo} COMBO`;
       ctx.strokeText(comboText, 0, 30);
       ctx.fillStyle = feverActive ? feverStyle.text : '#f8fafc';
       ctx.fillText(comboText, 0, 30);
 
       if (feverActive) {
-        const badgeText = `FEVER x${fever.level}`;
+        const badgeText = fever.level >= 5 ? 'MAX FEVER x5' : `FEVER x${fever.level}`;
         ctx.font = '900 10.5px Orbitron, sans-serif';
-        const bw = ctx.measureText(badgeText).width + 14;
+        const bw = ctx.measureText(badgeText).width + 18;
         const bx = -bw / 2;
-        const by = 41;
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
-        ctx.fillRect(bx, by, bw, 16);
+        const by = 42;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+        ctx.fillRect(bx, by, bw, 17);
         ctx.strokeStyle = feverStyle.primary;
-        ctx.lineWidth = 1.4;
-        ctx.strokeRect(bx, by, bw, 16);
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(bx, by, bw, 17);
         ctx.fillStyle = feverStyle.text;
-        ctx.fillText(badgeText, 0, by + 11.5);
+        ctx.fillText(badgeText, 0, by + 12);
       }
     }
 
-    // FEVER 升階瞬間彈出文字（零 shadowBlur）
+    // FEVER 升階瞬間大型彈跳字（零 shadowBlur）
     if (fever.enabled) {
       const lvlAge = visualNowMs - fever.lastLevelUpMs;
-      if (lvlAge >= 0 && lvlAge < 680 && fever.level >= 2) {
-        const p = lvlAge / 680;
-        const lift = p * 18;
-        const fa = p > 0.6 ? Math.max(0, 1 - (p - 0.6) / 0.4) : 1;
+      if (lvlAge >= 0 && lvlAge < 760 && fever.level >= 2) {
+        const p = lvlAge / 760;
+        const pop = p < 0.14 ? 0.65 + (p / 0.14) * 0.58 : Math.max(1, 1.23 - (p - 0.14) * 0.45);
+        const lift = p * 24;
+        const fa = p > 0.62 ? Math.max(0, 1 - (p - 0.62) / 0.38) : 1;
         ctx.save();
         ctx.globalAlpha = fa;
-        ctx.font = '900 15px Orbitron, sans-serif';
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)';
+        ctx.translate(0, -52 - lift);
+        ctx.scale(pop, pop);
+        ctx.font = '900 19px Orbitron, sans-serif';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = 'rgba(2, 6, 23, 0.94)';
         const banner = fever.level >= 5 ? 'MAX FEVER x5!' : `FEVER x${fever.level}!`;
-        ctx.strokeText(banner, 0, -48 - lift);
-        ctx.fillStyle = feverStyle.text;
-        ctx.fillText(banner, 0, -48 - lift);
+        ctx.strokeText(banner, 0, 0);
+        ctx.fillStyle = p < 0.12 && Math.floor(visualNowMs / 40) % 2 === 0 ? '#ffffff' : feverStyle.text;
+        ctx.fillText(banner, 0, 0);
+        ctx.restore();
+      }
+      const brkAge = visualNowMs - fever.lastBreakMs;
+      if (brkAge >= 0 && brkAge < 420) {
+        const p = brkAge / 420;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - p);
+        ctx.font = '900 14px Orbitron, sans-serif';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(2, 6, 23, 0.92)';
+        ctx.strokeText('FEVER BREAK', 0, -44 - p * 10);
+        ctx.fillStyle = '#fb7185';
+        ctx.fillText('FEVER BREAK', 0, -44 - p * 10);
         ctx.restore();
       }
     }
@@ -1848,13 +1864,18 @@ export class CanvasRenderer {
   }
 
   /**
-   * 繪製 DJMAX 風格 FEVER 細長充能條、階層脈衝光框與失誤中斷閃裂（零 shadowBlur、零 GC 配置）
+   * 繪製 DJMAX 風格 5 層炫砲 FEVER 特效（零 shadowBlur、零 GC 配置）：
+   * 1. 軌道內側柔和極光流帶（維持音符 100% 清晰）
+   * 2. 判定線雙向超頻能量光點
+   * 3. 雙層脈衝霓虹框 + 上升火焰光軌與菱形星塵
+   * 4. 升階雙圈衝擊波 + 12 道放射雷射線 / 失誤紅裂碎片
+   * 5. 視線區醒目水平 FEVER 充能條
    */
   private drawFeverTrackEffects(
     ctx: CanvasRenderingContext2D,
-    groups: { x: number; w: number; side: 'left' | 'right' }[],
-    topY: number,
-    totalH: number,
+    layout: LayoutMetrics,
+    settings: PlayerSettings,
+    trackHeight: number,
     engine: GameEngine,
     chronoState: ChronoState,
     visualNowMs: number,
@@ -1862,69 +1883,235 @@ export class CanvasRenderer {
     canvasH: number
   ): void {
     const snap = engine.fever.getSnapshot();
+    const groups = layout.groups;
     if (!snap.enabled || groups.length === 0) return;
 
+    const topY = layout.trackTop;
+    const totalH = trackHeight + layout.keyDeckHeight;
     const style = FEVER_TIER_STYLES[snap.level];
     const nextStyle = FEVER_TIER_STYLES[Math.min(5, snap.level + 1) as 1 | 2 | 3 | 4 | 5];
-    const pulse = 0.72 + 0.28 * Math.sin(visualNowMs / (snap.level >= 5 ? 95 : 140));
+    const isMax = snap.level >= 5;
+    const pulse = 0.72 + 0.28 * Math.sin(visualNowMs / (isMax ? 88 : 132));
     const lvlUpAge = visualNowMs - snap.lastLevelUpMs;
-    const lvlFlash = lvlUpAge >= 0 && lvlUpAge < 320 ? 1 - lvlUpAge / 320 : 0;
+    const lvlActive = snap.level >= 2 && lvlUpAge >= 0 && lvlUpAge < 760;
+    const lvlP = lvlActive ? lvlUpAge / 760 : 1;
+    const lvlFlash = lvlActive ? Math.max(0, 1 - lvlP * 2.2) : 0;
     const breakAge = visualNowMs - snap.lastBreakMs;
-    const breakFlash = breakAge >= 0 && breakAge < 280 ? 1 - breakAge / 280 : 0;
+    const breakActive = breakAge >= 0 && breakAge < 380;
+    const breakP = breakActive ? breakAge / 380 : 1;
+    const fillRatio = isMax ? 1 : snap.gauge01;
+
+    // Slight bump right after hitting a note while in x3+ Fever
+    const lastHitAge = engine.lastJudge ? visualNowMs - engine.lastJudge.timestampMs : 999;
+    const hitKick =
+      snap.level >= 3 && lastHitAge >= 0 && lastHitAge < 140
+        ? (1 - lastHitAge / 140) * 0.3
+        : 0;
 
     ctx.save();
     for (let gi = 0; gi < groups.length; gi++) {
       const grp = groups[gi];
-      // Outer slim vertical Fever Gauge bar (4px) — stays clear of touch lanes and video
-      const barW = 4;
-      const onLeftEdge = grp.side === 'left' && grp.x >= 7;
-      const barX = onLeftEdge ? grp.x - 6 : Math.min(canvasW - barW - 1, grp.x + grp.w + 2);
-      const barTop = topY + 6;
-      const barH = Math.max(30, totalH - 12);
-      const fillH = Math.round(barH * (snap.level >= 5 ? 1 : snap.gauge01));
 
-      this.addDirtyRect(barX - 2, barTop - 2, barW + 4, barH + 4, canvasW, canvasH);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      ctx.fillRect(barX, barTop, barW, barH);
-      if (fillH > 0) {
-        ctx.fillStyle = snap.level >= 5 ? style.primary : nextStyle.primary;
-        ctx.fillRect(barX, barTop + barH - fillH, barW, fillH);
-      }
-
-      // Active Fever border aura & deterministic sparks (yields to chronoState when active)
+      // Layer 1 & 2 & 3: Active Fever Aura, Aurora Sweep, Judge Overdrive & Rising Embers
       if (chronoState === 'normal' && snap.level >= 2) {
-        const extraPad = 6;
+        const extraPad = 10;
         this.addDirtyRect(grp.x - extraPad, topY - extraPad, grp.w + extraPad * 2, totalH + extraPad * 2, canvasW, canvasH);
 
-        const outerAlpha = (0.2 + snap.level * 0.06 + lvlFlash * 0.35) * pulse;
-        ctx.strokeStyle = `rgba(${style.glowRgb}, ${outerAlpha.toFixed(3)})`;
-        ctx.lineWidth = snap.level >= 5 ? 6 : 4;
-        ctx.strokeRect(grp.x - 1, topY - 1, grp.w + 2, totalH + 2);
+        // Layer 1: Subtle moving vertical aurora sweep (kept <= 0.085 alpha so notes stay razor-sharp)
+        const sweepY = topY + ((visualNowMs * (isMax ? 0.26 : 0.16) + gi * 90) % Math.max(40, trackHeight));
+        const bandH = Math.min(110, Math.max(44, trackHeight * 0.24));
+        const washA = (0.045 + snap.level * 0.008 + lvlFlash * 0.14) * pulse;
+        ctx.fillStyle = `rgba(${style.glowRgb}, ${washA.toFixed(3)})`;
+        ctx.fillRect(grp.x + 1, topY, Math.max(1, grp.w - 2), trackHeight);
 
-        ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.95, 0.55 + snap.level * 0.08 + lvlFlash * 0.3).toFixed(3)})`;
-        ctx.lineWidth = snap.level >= 5 ? 2 : 1.5;
+        ctx.fillStyle = `rgba(${style.glowRgb}, ${(washA * 1.45).toFixed(3)})`;
+        ctx.fillRect(grp.x + 1, Math.max(topY, sweepY - bandH / 2), Math.max(1, grp.w - 2), Math.min(bandH, layout.judgeY - Math.max(topY, sweepY - bandH / 2)));
+
+        // Outer neon double-stroke border
+        const outerAlpha = (0.24 + snap.level * 0.075 + lvlFlash * 0.4 + hitKick) * pulse;
+        ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(0.95, outerAlpha).toFixed(3)})`;
+        ctx.lineWidth = isMax ? 8 : 5 + snap.level * 0.4;
+        ctx.strokeRect(grp.x - 1.5, topY - 1.5, grp.w + 3, totalH + 3);
+
+        ctx.strokeStyle = `rgba(${style.glowRgb}, ${Math.min(1, 0.62 + snap.level * 0.08 + lvlFlash * 0.3 + hitKick).toFixed(3)})`;
+        ctx.lineWidth = isMax ? 2.5 : 2;
         ctx.strokeRect(grp.x, topY, grp.w, totalH);
 
-        const sparkCount = snap.level >= 5 ? 8 : snap.level >= 3 ? 4 : 2;
+        // Layer 2: Judge Line Overdrive racing dual energy pulses
+        const wavePhase = (visualNowMs * (isMax ? 0.0028 : 0.0018)) % 1;
+        const halfW = grp.w / 2;
+        const pulseXOffset = wavePhase * halfW;
+        const dotW = isMax ? 26 : 18;
+        ctx.fillStyle = `rgba(${style.glowRgb}, ${(0.88 * pulse).toFixed(3)})`;
+        ctx.fillRect(Math.max(grp.x, grp.x + halfW - pulseXOffset - dotW / 2), layout.judgeY - 4, dotW, 8);
+        ctx.fillRect(Math.min(grp.x + grp.w - dotW, grp.x + halfW + pulseXOffset - dotW / 2), layout.judgeY - 4, dotW, 8);
+        ctx.fillStyle = `rgba(255, 255, 255, ${(0.85 * pulse).toFixed(3)})`;
+        ctx.fillRect(Math.max(grp.x, grp.x + halfW - pulseXOffset - dotW * 0.28), layout.judgeY - 2, dotW * 0.56, 4);
+        ctx.fillRect(Math.min(grp.x + grp.w - dotW * 0.56, grp.x + halfW + pulseXOffset - dotW * 0.28), layout.judgeY - 2, dotW * 0.56, 4);
+
+        // Layer 3: Escalating rising neon streaks + diamond embers on both edges
+        const sparkCount = isMax ? 10 : snap.level >= 4 ? 7 : snap.level >= 3 ? 5 : 3;
         for (let i = 0; i < sparkCount; i++) {
-          const speed = snap.level >= 5 ? 0.0017 : 0.0011;
+          const speed = (isMax ? 0.0019 : 0.00115 + snap.level * 0.00018);
           const phase = (visualNowMs * speed + i / sparkCount) % 1;
           const sy = topY + totalH - phase * totalH;
-          const a = Math.sin(phase * Math.PI) * (0.45 + snap.level * 0.08) * pulse;
-          const sz = snap.level >= 5 ? 2.5 + (1 - phase) * 2.5 : 2 + (1 - phase) * 1.5;
-          ctx.fillStyle = `rgba(${style.glowRgb}, ${a.toFixed(3)})`;
-          ctx.fillRect(grp.x - sz * 0.5, sy - sz, sz, sz * 2);
-          ctx.fillRect(grp.x + grp.w - sz * 0.5, sy - sz, sz, sz * 2);
+          const a = Math.sin(phase * Math.PI) * (0.52 + snap.level * 0.08) * pulse;
+          const drift = Math.sin(phase * Math.PI * 3 + i * 2.1) * (isMax ? 5 : 3);
+          const streakH = (isMax ? 18 : 11) * (1 - phase * 0.35);
+
+          ctx.fillStyle = i % 3 === 0 ? `rgba(255, 255, 255, ${(a * 0.85).toFixed(3)})` : `rgba(${style.glowRgb}, ${a.toFixed(3)})`;
+          ctx.fillRect(grp.x - 2 + drift, sy - streakH, 2.5, streakH);
+          ctx.fillRect(grp.x + grp.w - 0.5 - drift, sy - streakH, 2.5, streakH);
+
+          // Diamond ember tip on alternate particles
+          if (i % 2 === 0) {
+            const dR = isMax ? 4.2 : 3;
+            const lx = grp.x - 1 + drift;
+            const rx = grp.x + grp.w + 1 - drift;
+            ctx.beginPath();
+            ctx.moveTo(lx, sy - streakH - dR);
+            ctx.lineTo(lx + dR, sy - streakH);
+            ctx.lineTo(lx, sy - streakH + dR);
+            ctx.lineTo(lx - dR, sy - streakH);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(rx, sy - streakH - dR);
+            ctx.lineTo(rx + dR, sy - streakH);
+            ctx.lineTo(rx, sy - streakH + dR);
+            ctx.lineTo(rx - dR, sy - streakH);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
       }
 
-      if (breakFlash > 0.02) {
-        this.addDirtyRect(grp.x - 4, topY - 4, grp.w + 8, totalH + 8, canvasW, canvasH);
-        ctx.strokeStyle = `rgba(244, 63, 94, ${(breakFlash * 0.72).toFixed(3)})`;
-        ctx.lineWidth = 3;
+      // Layer 4b: Break glitch slice + shatter shards
+      if (breakActive) {
+        const ba = Math.max(0, 1 - breakP);
+        this.addDirtyRect(grp.x - 18, topY - 4, grp.w + 36, totalH + 8, canvasW, canvasH);
+        ctx.strokeStyle = `rgba(244, 63, 94, ${(ba * 0.88).toFixed(3)})`;
+        ctx.lineWidth = 4;
         ctx.strokeRect(grp.x, topY, grp.w, totalH);
+        const sliceY = layout.judgeY - trackHeight * (0.28 + breakP * 0.18);
+        ctx.fillStyle = `rgba(244, 63, 94, ${(ba * 0.55).toFixed(3)})`;
+        ctx.fillRect(grp.x - 6, sliceY, grp.w + 12, 4);
+        ctx.fillStyle = `rgba(255, 255, 255, ${(ba * 0.72).toFixed(3)})`;
+        ctx.fillRect(grp.x, sliceY + 1, grp.w, 2);
+
+        for (let s = 0; s < 8; s++) {
+          const ang = (s / 8) * Math.PI * 2 + 0.3;
+          const dist = 14 + breakP * 58;
+          const sx = grp.x + grp.w / 2 + Math.cos(ang) * dist;
+          const sy = sliceY + Math.sin(ang) * dist * 0.65;
+          ctx.fillStyle = s % 2 === 0 ? `rgba(251, 113, 133, ${ba.toFixed(3)})` : `rgba(255, 255, 255, ${(ba * 0.8).toFixed(3)})`;
+          ctx.fillRect(sx - 3, sy - 2, 6, 4);
+        }
       }
     }
+
+    // Layer 4a: Tier-up shockwave rings & 12 radial laser rays centered on eye-line
+    const fxCx =
+      layout.isPortraitMobile || settings.hideVideo || settings.layoutMode === 'classic-left'
+        ? groups[0].x + groups[0].w / 2
+        : layout.videoRect.x + layout.videoRect.w / 2;
+    const fxCy = layout.isPortraitMobile
+      ? layout.trackTop + trackHeight * 0.42
+      : settings.hideVideo || settings.layoutMode === 'classic-left'
+      ? layout.judgeY - (layout.isCompactHeight ? 95 : 140)
+      : layout.judgeY - (layout.isCompactHeight ? 72 : 96);
+
+    if (lvlActive) {
+      const easeOut = 1 - Math.pow(1 - lvlP, 3);
+      const maxR = Math.min(220, Math.max(120, Math.min(canvasW, canvasH) * 0.32));
+      const r1 = 22 + easeOut * maxR;
+      const r2 = 10 + easeOut * (maxR * 0.68);
+      const ringA = Math.max(0, (1 - lvlP) * 0.9);
+      this.addDirtyRect(fxCx - maxR - 12, fxCy - maxR - 12, (maxR + 12) * 2, (maxR + 12) * 2, canvasW, canvasH);
+
+      ctx.strokeStyle = `rgba(${style.glowRgb}, ${ringA.toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.5, 7 * (1 - lvlP));
+      ctx.beginPath();
+      ctx.arc(fxCx, fxCy, r1, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(ringA * 0.85).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, 3.5 * (1 - lvlP));
+      ctx.beginPath();
+      ctx.arc(fxCx, fxCy, r2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const rayCount = isMax ? 16 : 12;
+      ctx.lineWidth = isMax ? 3 : 2.2;
+      for (let i = 0; i < rayCount; i++) {
+        const ang = (i / rayCount) * Math.PI * 2 + lvlP * 0.35;
+        const inner = 18 + easeOut * maxR * 0.45;
+        const outer = 38 + easeOut * maxR * 1.05;
+        ctx.strokeStyle = i % 2 === 0
+          ? `rgba(${style.glowRgb}, ${(ringA * 0.9).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(ringA * 0.72).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(fxCx + Math.cos(ang) * inner, fxCy + Math.sin(ang) * inner);
+        ctx.lineTo(fxCx + Math.cos(ang) * outer, fxCy + Math.sin(ang) * outer);
+        ctx.stroke();
+      }
+    }
+
+    // Layer 5: Prominent horizontal eye-line FEVER progress bar (kept clear of Chrono Warp pills & track border)
+    const barW = Math.min(220, Math.max(118, groups[0].w * 0.74));
+    const barH = 8;
+    const barX = Math.round(fxCx - barW / 2);
+    const barY = Math.round(
+      layout.isPortraitMobile
+        ? layout.trackTop + 18
+        : settings.hideVideo || settings.layoutMode === 'classic-left'
+        ? layout.trackTop + 18
+        : layout.judgeY - (layout.isCompactHeight ? 116 : 162)
+    );
+    this.addDirtyRect(barX - 8, barY - 18, barW + 16, barH + 24, canvasW, canvasH);
+
+    // Subtle dark backing pill so label & bar stay razor-sharp even over bright white MVs
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.62)';
+    ctx.fillRect(barX - 6, barY - 14, barW + 12, barH + 19);
+
+    // Compact tier label above bar
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.font = '900 9px Orbitron, sans-serif';
+    ctx.fillStyle = snap.level >= 2 ? style.text : '#e2e8f0';
+    ctx.fillText(isMax ? 'MAX FEVER x5' : snap.level >= 2 ? `FEVER x${snap.level}` : 'FEVER', barX, barY - 2);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = isMax ? '#fef08a' : nextStyle.text;
+    ctx.fillText(isMax ? 'MAX!' : `${Math.round(fillRatio * 100)}%`, barX + barW, barY - 2);
+
+    // Bar housing
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+    ctx.fillRect(barX, barY, barW, barH);
+    const activeW = Math.round((barW - 2) * fillRatio);
+    if (activeW > 0) {
+      ctx.fillStyle = isMax ? style.primary : nextStyle.primary;
+      ctx.fillRect(barX + 1, barY + 1, activeW, barH - 2);
+      // Shimmer gleam gliding along filled segment
+      const shimmerW = Math.min(28, activeW);
+      const shimmerX = barX + 1 + ((visualNowMs * (isMax ? 0.24 : 0.14)) % Math.max(1, activeW));
+      ctx.fillStyle = `rgba(255, 255, 255, ${(isMax ? 0.72 * pulse : 0.45).toFixed(3)})`;
+      ctx.fillRect(shimmerX, barY + 1, Math.min(shimmerW, barX + 1 + activeW - shimmerX), barH - 2);
+    }
+    // 4 crisp segment tick lines
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.75)';
+    for (let t = 1; t < 5; t++) {
+      ctx.fillRect(Math.round(barX + (barW * t) / 5), barY + 1, 1.5, barH - 2);
+    }
+    // Crisp glowing frame
+    ctx.strokeStyle = isMax
+      ? `rgba(250, 204, 21, ${(0.75 + 0.25 * pulse).toFixed(3)})`
+      : snap.level >= 2
+      ? style.primary
+      : 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = isMax ? 1.8 : 1.2;
+    ctx.strokeRect(barX, barY, barW, barH);
+
     ctx.restore();
   }
 

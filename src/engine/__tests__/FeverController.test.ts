@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../types/game';
 import type { PulseChart } from '../../types/chart';
 import { loadSettings } from '../../storage/SongLibraryDB';
+import { CanvasRenderer } from '../CanvasRenderer';
 import { FeverController } from '../FeverController';
 import { GameEngine } from '../GameEngine';
 
@@ -135,5 +136,56 @@ describe('GameEngine FEVER integration', () => {
     expect(resOn.feverEnabled).toBe(true);
     expect((resOn.maxFeverLevel ?? 1)).toBeGreaterThanOrEqual(2);
     expect((resOn.feverTriggerCount ?? 0)).toBeGreaterThanOrEqual(1);
+  });
+
+  it('renders all 5 FEVER visual layers, level-up shockwave, break shatter, and horizontal bar with zero shadowBlur', () => {
+    let shadowBlurWrites = 0;
+    const noop = vi.fn();
+    const ctx = {
+      save: noop, restore: noop, beginPath: noop, closePath: noop, rect: noop, clip: noop,
+      moveTo: noop, lineTo: noop, arc: noop, arcTo: noop, ellipse: noop, roundRect: noop,
+      quadraticCurveTo: noop, bezierCurveTo: noop, setLineDash: noop, fill: noop, stroke: noop, clearRect: noop,
+      fillRect: noop, strokeRect: noop, fillText: noop, strokeText: noop, drawImage: noop,
+      translate: noop, scale: noop, setTransform: noop, rotate: noop,
+      measureText: (txt: string) => ({ width: txt.length * 7 }),
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, font: '12px sans-serif',
+      textAlign: 'left', textBaseline: 'alphabetic', globalAlpha: 1, lineJoin: 'miter',
+    };
+    Object.defineProperty(ctx, 'shadowBlur', {
+      get: () => 0,
+      set: () => { shadowBlurWrites++; },
+    });
+
+    const chart = makeChart(60);
+    const engine = new GameEngine(chart, 'bm98-normal', 15, 'relaxed', false, true);
+    const renderer = new CanvasRenderer();
+    const settings = { ...DEFAULT_SETTINGS, feverEnabled: true, keyMode: '4k' as const };
+
+    // Level 1 charging
+    engine.handleLaneDown(0, 1000, 1000);
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 402, 874, engine, settings, 1000, 1000, 0.016);
+
+    // Force level 2 shockwave flash (120ms after level up)
+    engine.fever.level = 2;
+    engine.fever.gauge = 60;
+    engine.fever.lastLevelUpMs = 2000;
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 1366, 768, engine, settings, 2120, 2120, 0.016);
+
+    // Force MAX FEVER x5 full effects
+    engine.fever.level = 5;
+    engine.fever.gauge = 100;
+    engine.fever.lastLevelUpMs = 3000;
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 402, 874, engine, settings, 3150, 3150, 0.016);
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 1366, 768, engine, settings, 3800, 3800, 0.016);
+
+    // Force break shatter effect
+    engine.fever.level = 1;
+    engine.fever.gauge = 0;
+    engine.fever.lastBreakMs = 4000;
+    renderer.render(ctx as unknown as CanvasRenderingContext2D, 402, 874, engine, settings, 4100, 4100, 0.016);
+
+    expect(shadowBlurWrites).toBe(0);
   });
 });

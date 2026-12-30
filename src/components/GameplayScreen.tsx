@@ -39,6 +39,7 @@ import {
 } from '../engine/CoopPartyManager';
 import { assignCrossBridgeOrigins } from '../engine/CrossNotePlanner';
 import { DropHitController } from '../engine/DropHitController';
+import { FEVER_TIER_STYLES } from '../engine/FeverController';
 import { GameEngine } from '../engine/GameEngine';
 import { analyzeTimingDeltas } from '../engine/OffsetDiagnostics';
 import { ProceduralBga } from '../engine/ProceduralBga';
@@ -310,6 +311,14 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const exGaugeBarRef = useRef<HTMLDivElement | null>(null);
   const chronoBulletBarRef = useRef<HTMLDivElement | null>(null);
   const chronoOverclockBarRef = useRef<HTMLDivElement | null>(null);
+  const feverEdgeOverlayRef = useRef<HTMLDivElement | null>(null);
+  const feverBarRef = useRef<HTMLDivElement | null>(null);
+  const feverLabelRef = useRef<HTMLSpanElement | null>(null);
+  const feverPctRef = useRef<HTMLSpanElement | null>(null);
+  const reducedMotionRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  );
   const [hud, setHud] = useState<HudSnapshot>({
     score: 0,
     exScore: 0,
@@ -1387,6 +1396,58 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 filledSeg <= 15
                   ? '#ef4444'
                   : 'linear-gradient(90deg, #ef4444 0%, #f43f5e 40%, #fde047 100%)';
+            }
+            if (engine.fever.enabled) {
+              const fSnap = engine.fever.getSnapshot();
+              const isMax = fSnap.level >= 5;
+              const fStyle = FEVER_TIER_STYLES[fSnap.level];
+              const nextStyle = FEVER_TIER_STYLES[Math.min(5, fSnap.level + 1) as 1 | 2 | 3 | 4 | 5];
+              const pct = isMax ? 100 : Math.round(fSnap.gauge01 * 100);
+              if (feverBarRef.current) {
+                feverBarRef.current.style.width = `${pct}%`;
+                feverBarRef.current.style.background = isMax
+                  ? 'linear-gradient(90deg, #f97316 0%, #facc15 50%, #fef08a 100%)'
+                  : `linear-gradient(90deg, ${fStyle.level >= 2 ? fStyle.primary : '#38bdf8'} 0%, ${nextStyle.primary} 100%)`;
+              }
+              if (feverLabelRef.current) {
+                feverLabelRef.current.textContent = isMax
+                  ? 'MAX FEVER x5'
+                  : fSnap.level >= 2
+                  ? `FEVER x${fSnap.level}`
+                  : 'FEVER x1';
+                feverLabelRef.current.style.color = fSnap.level >= 2 ? fStyle.text : '#94a3b8';
+              }
+              if (feverPctRef.current) {
+                feverPctRef.current.textContent = isMax ? 'MAX!' : `${pct}%`;
+                feverPctRef.current.style.color = isMax ? '#fef08a' : nextStyle.text;
+              }
+              if (feverEdgeOverlayRef.current) {
+                const lvlAge = now - fSnap.lastLevelUpMs;
+                const burst = !reducedMotionRef.current && fSnap.level >= 2 && lvlAge >= 0 && lvlAge < 520
+                  ? (1 - lvlAge / 520) * 0.48
+                  : 0;
+                const brkAge = now - fSnap.lastBreakMs;
+                const brk = !reducedMotionRef.current && brkAge >= 0 && brkAge < 320
+                  ? (1 - brkAge / 320) * 0.45
+                  : 0;
+                const pulse = reducedMotionRef.current
+                  ? 0.85
+                  : 0.72 + 0.28 * Math.sin(now / (isMax ? 105 : 165));
+                if (brk > 0.02) {
+                  feverEdgeOverlayRef.current.style.opacity = `${brk.toFixed(3)}`;
+                  feverEdgeOverlayRef.current.style.background =
+                    'radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(244, 63, 94, 0.36) 86%, rgba(225, 29, 72, 0.65) 100%)';
+                } else if (fSnap.level >= 2) {
+                  const edgeAlpha = Math.min(0.85, (0.14 + fSnap.level * 0.065) * pulse + burst);
+                  feverEdgeOverlayRef.current.style.opacity = `${edgeAlpha.toFixed(3)}`;
+                  feverEdgeOverlayRef.current.style.background =
+                    `radial-gradient(ellipse at 50% 50%, transparent 58%, rgba(${fStyle.glowRgb}, 0.28) 88%, rgba(${fStyle.glowRgb}, 0.62) 100%)`;
+                } else {
+                  feverEdgeOverlayRef.current.style.opacity = '0';
+                }
+              }
+            } else if (feverEdgeOverlayRef.current) {
+              feverEdgeOverlayRef.current.style.opacity = '0';
             }
             if (chronoBulletBarRef.current) {
               chronoBulletBarRef.current.style.width = chronoPct;
@@ -3053,6 +3114,24 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           );
         })()}
 
+      {/* 觸控層上方：全螢幕 FEVER 邊緣脈衝光暈層（純 GPU opacity，零點擊攔截、零 React 重渲染） */}
+      {settings.feverEnabled !== false && (
+        <div
+          ref={feverEdgeOverlayRef}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 11,
+            opacity: 0,
+            willChange: 'opacity',
+            transform: 'translateZ(0)',
+            contain: 'strict',
+          }}
+        />
+      )}
+
       {/* 底部經典 BM98 Groove Gauge 街機儀表板（平板 180° 模式隱藏） */}
       {!isTabletop180 && (
       <div
@@ -3226,6 +3305,72 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             </>
           )}
         </div>
+
+        {/* 中間：醒目 FEVER 進度條 + 曲目進度條（皆維持 pointerEvents: 'none'，零觸控死區） */}
+        {settings.feverEnabled !== false && (
+          <div
+            style={{
+              flex: portraitMobile ? 0.95 : 1.0,
+              maxWidth: portraitMobile ? 160 : 250,
+              minWidth: portraitMobile ? 86 : 130,
+              position: 'relative',
+              pointerEvents: 'none',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                fontSize: compactHud || portraitMobile ? 9 : 11,
+                marginBottom: compactHud ? 2 : 4,
+              }}
+            >
+              <span
+                ref={feverLabelRef}
+                className="font-display"
+                style={{ color: '#94a3b8', fontWeight: 900, letterSpacing: '0.04em' }}
+              >
+                FEVER x1
+              </span>
+              <span
+                ref={feverPctRef}
+                className="font-display"
+                style={{ color: '#67e8f9', fontWeight: 800 }}
+              >
+                0%
+              </span>
+            </div>
+            <div
+              style={{
+                position: 'relative',
+                height: compactHud || portraitMobile ? 10 : 14,
+                borderRadius: 4,
+                overflow: 'hidden',
+                background: 'rgba(15, 23, 42, 0.88)',
+                border: '1px solid rgba(148, 163, 184, 0.28)',
+              }}
+            >
+              <div
+                ref={feverBarRef}
+                style={{
+                  width: '0%',
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #38bdf8 0%, #22d3ee 100%)',
+                }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  pointerEvents: 'none',
+                  backgroundImage:
+                    'repeating-linear-gradient(90deg, transparent 0%, transparent calc(20% - 1.5px), rgba(2,6,23,0.9) calc(20% - 1.5px), rgba(2,6,23,0.9) 20%)',
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* 中間：曲目進度條（含 #3 幽靈對手霓虹陣亡墓碑標記） */}
         {!portraitMobile && (
