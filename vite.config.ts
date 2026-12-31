@@ -23,6 +23,7 @@ export default defineConfig({
             id.includes('/src/audio/CroatianRhapsodyChart') ||
             id.includes('/src/audio/FlowerDance') ||
             id.includes('/src/audio/J219Chart') ||
+            id.includes('/src/audio/LyriaTracks') ||
             id.includes('/src/audio/OriginalSynthTracks') ||
             id.includes('/src/audio/SynthDemoTracks')
           ) {

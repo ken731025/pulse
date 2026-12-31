@@ -1019,7 +1019,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             ytCtrl.destroy();
             return;
           }
-        } else if (chart.sourceType === 'builtin') {
+        } else if (chart.sourceType === 'builtin' && !chart.audioUrl) {
           setLoadingMsg('正在合成高音質電子樂音軌...');
           const buf = await renderDemoTrackAudio(chart.songGroupId ?? 'demo-neon-pulse-98', {
             muteDropKicks: dropHitEnabled,
