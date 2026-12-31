@@ -1,5 +1,6 @@
 import {
   COUNTDOWN_LEAD_MS,
+  EMOTE_COOLDOWN_MS,
   MAX_ROOM_PLAYERS,
   MIN_ROOM_PLAYERS,
   PLAYER_COLORS,
@@ -8,6 +9,7 @@ import {
   validateClientMessage,
   type ClientMessage,
   type OnlineFinishSummary,
+  type OnlineMatchMode,
   type OnlinePlayerInfo,
   type OnlineProgressSnapshot,
   type OnlineRoomState,
@@ -24,6 +26,15 @@ interface MemberRecord {
   socket: SocketLike;
   latestProgress?: OnlineProgressSnapshot;
   finish?: OnlineFinishSummary;
+  lastEmoteAtMs?: number;
+}
+
+interface SpectatorRecord {
+  id: string;
+  name: string;
+  color: string;
+  socket: SocketLike;
+  lastEmoteAtMs?: number;
 }
 
 /**
@@ -38,10 +49,14 @@ export class PulseRoomCore {
   private chartTitle = 'J219';
   private keyMode: OnlineRoomState['keyMode'] = '5k+s';
   private gaugeMode: OnlineRoomState['gaugeMode'] = 'bm98-normal';
+  private matchMode: OnlineMatchMode = 'versus';
   private startAtServerMs?: number;
   private members = new Map<string, MemberRecord>();
+  private spectators = new Map<string, SpectatorRecord>();
   private socketToPlayer = new Map<SocketLike, string>();
+  private socketToSpectator = new Map<SocketLike, string>();
   private usedColors = new Set<string>();
+  private emoteSeq = 0;
   private readonly now: () => number;
 
   constructor(roomCode: string, now: () => number = () => Date.now()) {
@@ -58,11 +73,14 @@ export class PulseRoomCore {
       chartTitle: this.chartTitle,
       keyMode: this.keyMode,
       gaugeMode: this.gaugeMode,
+      matchMode: this.matchMode,
       maxPlayers: MAX_ROOM_PLAYERS,
       startAtServerMs: this.startAtServerMs,
+      spectatorCount: this.spectators.size,
       players: Array.from(this.members.values()).map((m) => ({
         ...m.info,
         isHost: m.info.id === this.hostId,
+        role: 'player',
       })),
     };
   }
@@ -88,6 +106,14 @@ export class PulseRoomCore {
       if (m.socket === except || !m.info.connected) continue;
       try {
         m.socket.send(raw);
+      } catch {
+        // ignore broken socket
+      }
+    }
+    for (const s of this.spectators.values()) {
+      if (s.socket === except) continue;
+      try {
+        s.socket.send(raw);
       } catch {
         // ignore broken socket
       }
@@ -179,6 +205,25 @@ export class PulseRoomCore {
     }
 
     if (msg.type === 'join') {
+      if (msg.role === 'spectator') {
+        const spec: SpectatorRecord = {
+          id: msg.playerId,
+          name: msg.name,
+          color: PLAYER_COLORS[this.spectators.size % PLAYER_COLORS.length],
+          socket,
+        };
+        this.spectators.set(msg.playerId, spec);
+        this.socketToSpectator.set(socket, msg.playerId);
+        this.sendTo(socket, {
+          type: 'welcome',
+          playerId: msg.playerId,
+          serverTimeMs: this.now(),
+          room: this.getState(),
+        });
+        this.broadcastRoomState();
+        return;
+      }
+
       const existing = this.members.get(msg.playerId);
       if (existing) {
         this.socketToPlayer.delete(existing.socket);
@@ -248,6 +293,39 @@ export class PulseRoomCore {
       return;
     }
 
+    const spectatorId = this.socketToSpectator.get(socket);
+    if (spectatorId) {
+      const spec = this.spectators.get(spectatorId);
+      if (!spec) return;
+      if (msg.type === 'emote') {
+        const now = this.now();
+        if (spec.lastEmoteAtMs && now - spec.lastEmoteAtMs < EMOTE_COOLDOWN_MS) return;
+        spec.lastEmoteAtMs = now;
+        this.broadcast({
+          type: 'emote_event',
+          data: {
+            id: `em-${this.emoteSeq++}`,
+            playerId: spec.id,
+            name: spec.name,
+            color: spec.color,
+            text: msg.text,
+            role: 'spectator',
+            sentAtMs: now,
+          },
+        });
+      } else if (msg.type === 'leave') {
+        this.spectators.delete(spectatorId);
+        this.socketToSpectator.delete(socket);
+        this.broadcastRoomState();
+        try {
+          socket.close(1000, 'Left');
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
     const playerId = this.socketToPlayer.get(socket);
     if (!playerId) {
       this.sendTo(socket, { type: 'error', code: 'NOT_JOINED', message: '尚未加入房間' });
@@ -274,9 +352,28 @@ export class PulseRoomCore {
       case 'update_rules':
         if (playerId !== this.hostId || this.phase !== 'lobby') return;
         this.gaugeMode = msg.gaugeMode;
+        if (msg.matchMode) this.matchMode = msg.matchMode;
         for (const m of this.members.values()) m.info.ready = false;
         this.broadcastRoomState();
         break;
+      case 'emote': {
+        const now = this.now();
+        if (member.lastEmoteAtMs && now - member.lastEmoteAtMs < EMOTE_COOLDOWN_MS) return;
+        member.lastEmoteAtMs = now;
+        this.broadcast({
+          type: 'emote_event',
+          data: {
+            id: `em-${this.emoteSeq++}`,
+            playerId: member.info.id,
+            name: member.info.name,
+            color: member.info.color,
+            text: msg.text,
+            role: 'player',
+            sentAtMs: now,
+          },
+        });
+        break;
+      }
       case 'progress': {
         if (this.phase === 'countdown') {
           this.phase = 'playing';
@@ -373,6 +470,13 @@ export class PulseRoomCore {
   }
 
   public handleDisconnect(socket: SocketLike): void {
+    const spectatorId = this.socketToSpectator.get(socket);
+    if (spectatorId) {
+      this.socketToSpectator.delete(socket);
+      this.spectators.delete(spectatorId);
+      this.broadcastRoomState();
+      return;
+    }
     const playerId = this.socketToPlayer.get(socket);
     if (!playerId) return;
     this.socketToPlayer.delete(socket);

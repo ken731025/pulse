@@ -934,6 +934,57 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * 2027 Skill Burst (MV 覺醒爆發) 啟動和弦掃頻音效（零外部音檔）
+   */
+  public playFeverBurstActivate(): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    const now = this.ctx.currentTime;
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    chord.forEach((freq, idx) => {
+      try {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+        const start = now + idx * 0.028;
+        osc.frequency.setValueAtTime(freq * 0.92, start);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.02, start + 0.35);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(0.075 * this.masterVolume, start + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+        osc.connect(gain);
+        gain.connect(this.ctx!.destination);
+        osc.start(start);
+        osc.stop(start + 0.58);
+      } catch {
+        // ignore audio errors
+      }
+    });
+  }
+
+  /**
+   * 2027 Skill Burst 期間的強化閃亮泛音打擊音
+   */
+  public playBurstHit(): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1760, now);
+      osc.frequency.exponentialRampToValueAtTime(2637, now + 0.08);
+      gain.gain.setValueAtTime(0.032 * this.masterVolume, now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    } catch {
+      // ignore audio errors
+    }
+  }
+
   public dispose(): void {
     this.stop();
     if (this.stateChangeBoundCtx) {

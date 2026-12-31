@@ -40,6 +40,9 @@ import {
 import { assignCrossBridgeOrigins } from '../engine/CrossNotePlanner';
 import { DropHitController } from '../engine/DropHitController';
 import { FEVER_TIER_STYLES } from '../engine/FeverController';
+import { BossBattleController } from '../engine/BossBattleController';
+import { MicBeatDetector } from '../input/MicBeatDetector';
+import { computeRelayTurn, ONLINE_EMOTE_PRESETS, type OnlineEmoteEvent } from '../online/OnlineProtocol';
 import { GameEngine } from '../engine/GameEngine';
 import { analyzeTimingDeltas } from '../engine/OffsetDiagnostics';
 import { ProceduralBga } from '../engine/ProceduralBga';
@@ -70,6 +73,8 @@ interface GameplayScreenProps {
   onComplete: (result: PlayResult) => void;
   onExit: () => void;
   startFromMs?: number;
+  initialGauge?: number;
+  danLabel?: string;
   activeGhost?: GhostChallengePayload | null;
   onlineSession?: OnlineSession | null;
   startAtServerMs?: number | null;
@@ -122,6 +127,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   onComplete,
   onExit,
   startFromMs = 0,
+  initialGauge,
+  danLabel,
   activeGhost = null,
   onlineSession = null,
   startAtServerMs = null,
@@ -156,6 +163,12 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   const lastFeverLevelUpPlayedRef = useRef(-9999);
   const lastFeverBreakPlayedRef = useRef(-9999);
+  const bossCtrlRef = useRef<BossBattleController | null>(null);
+  const clapDetectorRef = useRef<MicBeatDetector | null>(null);
+  const [burstReadyUi, setBurstReadyUi] = useState(false);
+  const [burstActiveUi, setBurstActiveUi] = useState(false);
+  const [relayBanner, setRelayBanner] = useState<string>('');
+  const [floatingEmotes, setFloatingEmotes] = useState<OnlineEmoteEvent[]>([]);
   const engineRef = useRef<GameEngine | null>(null);
   const engineP2Ref = useRef<GameEngine | null>(null);
   const activeModsRef = useRef<ActiveModSummary>({
@@ -389,6 +402,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       autoScratch: p1Engine.autoScratch,
       feverEnabled: p1Engine.fever.enabled,
     };
+    base.burstCount = p1Engine.fever.burstCount;
+    if (bossCtrlRef.current?.enabled) {
+      const bSnap = bossCtrlRef.current.getSnapshot();
+      base.bossDefeated = bSnap.defeated;
+      base.bossHpRemainingRatio = bSnap.hpRatio;
+      base.bossName = bSnap.name;
+    }
     if (dropCtrlRef.current?.enabled) {
       base.dropHitSummary = dropCtrlRef.current.buildSummary();
     }
@@ -439,6 +459,63 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     }
     return base;
   }, []);
+
+  // Subscribe to online cheer emotes / danmaku
+  useEffect(() => {
+    if (!onlineSession) {
+      setFloatingEmotes([]);
+      return;
+    }
+    return onlineSession.onEmote((ev) => {
+      setFloatingEmotes((prev) => [...prev.slice(-14), ev]);
+      window.setTimeout(() => {
+        setFloatingEmotes((prev) => prev.filter((item) => item.id !== ev.id));
+      }, 2800);
+    });
+  }, [onlineSession]);
+
+  // Optional 2027 Mic Clap Mode during gameplay
+  useEffect(() => {
+    if (!settings.clapModeEnabled) {
+      clapDetectorRef.current?.stop();
+      clapDetectorRef.current = null;
+      return;
+    }
+    const det = new MicBeatDetector({
+      threshold: 0.16,
+      cooldownMs: 210,
+      onBeat: () => {
+        if (pausedRef.current || finishedRef.current) return;
+        const eng = engineRef.current;
+        if (!eng) return;
+        const rawMs = isYouTube
+          ? ytCtrlRef.current?.getCurrentTimeMs() ?? 0
+          : sharedAudioEngine.getCurrentTimeMs();
+        const songMs = rawMs - settingsRef.current.offsetMs - chartOffsetRef.current;
+        const nowMs = performance.now();
+        let bestLane = -1;
+        let bestDiff = 180;
+        for (const n of eng.notes) {
+          if (n.state !== 'pending') continue;
+          const d = Math.abs(n.timeMs - songMs);
+          if (d < bestDiff) {
+            bestDiff = d;
+            bestLane = n.lane;
+          }
+        }
+        if (bestLane >= 0) {
+          eng.handleLaneDown(bestLane, songMs, nowMs);
+          eng.handleLaneUp(bestLane, songMs, nowMs);
+        }
+      },
+    });
+    clapDetectorRef.current = det;
+    void det.start();
+    return () => {
+      det.stop();
+      clapDetectorRef.current = null;
+    };
+  }, [settings.clapModeEnabled]);
 
   // Strictly create & subscribe OpponentMirror ONLY in 2-player online matches
   useEffect(() => {
@@ -790,7 +867,19 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       autoScratchActive,
       feverOn
     );
+    engine.fever.burstEnabled =
+      !onlineSessionRef.current && settingsRef.current.feverBurstEnabled !== false;
+    if (typeof initialGauge === 'number' && Number.isFinite(initialGauge)) {
+      engine.gauge = Math.max(5, Math.min(100, initialGauge));
+    }
     engineRef.current = engine;
+
+    bossCtrlRef.current = new BossBattleController(
+      Boolean(!onlineSessionRef.current && activeParty === 'solo' && settingsRef.current.bossModeEnabled),
+      effectiveChart.notes.length,
+      effectiveChart.level,
+      effectiveChart.title
+    );
 
     if (versusActive) {
       engineP2Ref.current = new GameEngine(
@@ -1128,6 +1217,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               }
             }
             if (engine.fever.enabled) {
+              engine.fever.update(now);
+              const nextReady = engine.fever.isBurstReady(now);
+              const nextActive = engine.fever.burstActive;
+              setBurstReadyUi((prev) => (prev === nextReady ? prev : nextReady));
+              setBurstActiveUi((prev) => (prev === nextActive ? prev : nextActive));
               if (engine.fever.lastLevelUpMs !== lastFeverLevelUpPlayedRef.current && engine.fever.lastLevelUpMs > 0) {
                 lastFeverLevelUpPlayedRef.current = engine.fever.lastLevelUpMs;
                 sharedAudioEngine.playFeverLevelUp(engine.fever.level);
@@ -1136,6 +1230,21 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 lastFeverBreakPlayedRef.current = engine.fever.lastBreakMs;
                 sharedAudioEngine.playFeverBreak();
               }
+            }
+            if (bossCtrlRef.current?.enabled) {
+              bossCtrlRef.current.update(adjustedSongMs, chart.bpm || 128, now);
+            }
+            if (onlineSessionRef.current?.room?.matchMode === 'relay' && onlineSessionRef.current.room.players.length >= 2) {
+              const players = onlineSessionRef.current.room.players;
+              const turn = computeRelayTurn(adjustedSongMs, chart.bpm || 128, players.length);
+              const activeP = players[turn.activeIndex];
+              const isMyTurn = activeP?.id === onlineSessionRef.current.playerId;
+              const nextBanner = isMyTurn
+                ? `接力棒在你手中！（剩 ${turn.barsUntilSwap} 小節換棒）`
+                : `隊友回合：${activeP?.name ?? '隊友'}（剩 ${turn.barsUntilSwap} 小節換你）`;
+              setRelayBanner((prev) => (prev === nextBanner ? prev : nextBanner));
+            } else {
+              setRelayBanner((prev) => (prev === '' ? prev : ''));
             }
           }
 
@@ -1255,6 +1364,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 partyMode: activeParty,
                 safeArea: safeAreaRef.current,
                 dropState: dropVisual,
+                bossState: bossCtrlRef.current?.enabled ? bossCtrlRef.current.getSnapshot() : null,
               };
               const metrics = rendererRef.current.render(
                 ctx,
@@ -1610,6 +1720,17 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
       let handledByDropImpact = false;
       if (player === 1 && outcome.judged) {
+        if (bossCtrlRef.current?.enabled) {
+          bossCtrlRef.current.onJudge(
+            outcome.judged.grade,
+            targetEngine.fever.getMultiplier(),
+            targetEngine.fever.burstActive,
+            now
+          );
+        }
+        if (targetEngine.fever.burstActive && (outcome.judged.grade === 'P-GREAT' || outcome.judged.grade === 'GREAT')) {
+          sharedAudioEngine.playBurstHit();
+        }
         coopTrackerRef.current?.recordEvent(outcome.judged);
         chronoRef.current.onJudge(outcome.judged.grade);
         const dropTrigger =
@@ -1783,6 +1904,19 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
       if (pausedRef.current || finishedRef.current || !arcadeReady) return;
 
+      // 2027 Skill Burst (MV 覺醒爆發)：KeyB 或 ShiftRight 觸發（僅限單人模式）
+      if (
+        !onlineSessionRef.current &&
+        (e.code === 'KeyB' || e.code === 'ShiftRight') &&
+        !e.repeat &&
+        engineRef.current?.fever.tryActivateBurst(performance.now())
+      ) {
+        sharedAudioEngine.playFeverBurstActivate();
+        setBurstReadyUi(false);
+        setBurstActiveUi(true);
+        return;
+      }
+
       // 若瀏覽器暫停了 YouTube 自動開播，玩家按任意打歌鍵 / Space / Enter 即可直接解鎖開播，免移滑鼠！
       if (isYouTube && ytNeedsClickRef.current && !e.repeat) {
         const isActionKey =
@@ -1846,6 +1980,19 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (pausedRef.current || finishedRef.current || !arcadeReady) return;
+
+      // 2027 Skill Burst (MV 覺醒爆發)：KeyB 或 ShiftRight 觸發（僅限單人模式）
+      if (
+        !onlineSessionRef.current &&
+        (e.code === 'KeyB' || e.code === 'ShiftRight') &&
+        !e.repeat &&
+        engineRef.current?.fever.tryActivateBurst(performance.now())
+      ) {
+        sharedAudioEngine.playFeverBurstActivate();
+        setBurstReadyUi(false);
+        setBurstActiveUi(true);
+        return;
+      }
 
       // 若瀏覽器暫停了 YouTube 自動開播，玩家按任意打歌鍵 / Space / Enter 即可直接解鎖開播，免移滑鼠！
       if (isYouTube && ytNeedsClickRef.current && !e.repeat) {
@@ -3138,6 +3285,158 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             contain: 'strict',
           }}
         />
+      )}
+
+      {/* 2027 段位道場標籤 & 連線接力賽換棒提示（零點擊攔截） */}
+      {(danLabel || relayBanner) && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 'calc(56px + env(safe-area-inset-top))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 18,
+            pointerEvents: 'none',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 4,
+          }}
+        >
+          {danLabel && (
+            <div
+              className="font-display"
+              style={{
+                padding: '3px 12px',
+                borderRadius: 999,
+                background: 'rgba(2,6,23,0.78)',
+                border: '1px solid rgba(250,204,21,0.65)',
+                color: '#fef08a',
+                fontSize: 11,
+                fontWeight: 800,
+              }}
+            >
+              {danLabel}
+            </div>
+          )}
+          {relayBanner && (
+            <div
+              style={{
+                padding: '4px 14px',
+                borderRadius: 999,
+                background: relayBanner.includes('在你手中') ? 'rgba(14,165,233,0.88)' : 'rgba(15,23,42,0.84)',
+                border: '1px solid rgba(56,189,248,0.65)',
+                color: '#f8fafc',
+                fontSize: 12,
+                fontWeight: 800,
+              }}
+            >
+              {relayBanner}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 2027 觀眾與玩家應援彈幕（純顯示、零點擊攔截） */}
+      {floatingEmotes.length > 0 && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 19,
+            overflow: 'hidden',
+          }}
+        >
+          {floatingEmotes.map((em, i) => (
+            <div
+              key={em.id}
+              style={{
+                position: 'absolute',
+                right: 18,
+                bottom: 100 + (i % 5) * 34,
+                padding: '4px 12px',
+                borderRadius: 999,
+                background: 'rgba(2,6,23,0.75)',
+                border: `1px solid ${em.color}`,
+                color: '#f8fafc',
+                fontSize: 13,
+                fontWeight: 800,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span style={{ color: em.color }}>{em.name}</span>：{em.text}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 2027 連線應援快捷按鈕（僅在連線房間中顯示，小巧不擋鍵區） */}
+      {onlineSession && (
+        <div
+          style={{
+            position: 'absolute',
+            right: 'max(10px, env(safe-area-inset-right))',
+            top: 'calc(58px + env(safe-area-inset-top))',
+            zIndex: 25,
+            display: 'flex',
+            gap: 4,
+          }}
+        >
+          {ONLINE_EMOTE_PRESETS.slice(0, 4).map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => onlineSession.sendEmote(em)}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 999,
+                border: '1px solid rgba(56,189,248,0.45)',
+                background: 'rgba(2,6,23,0.75)',
+                color: '#fff',
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 2027 Skill Burst（MV 覺醒爆發）啟動鈕（僅在 MAX FEVER x5 單人就緒或啟動中顯示） */}
+      {!onlineSession && (burstReadyUi || burstActiveUi) && (
+        <button
+          type="button"
+          onClick={() => {
+            if (engineRef.current?.fever.tryActivateBurst(performance.now())) {
+              sharedAudioEngine.playFeverBurstActivate();
+              setBurstReadyUi(false);
+              setBurstActiveUi(true);
+            }
+          }}
+          style={{
+            position: 'absolute',
+            left: 'max(12px, env(safe-area-inset-left))',
+            bottom: 'calc(84px + env(safe-area-inset-bottom))',
+            zIndex: 26,
+            padding: '7px 14px',
+            borderRadius: 999,
+            border: '2px solid #facc15',
+            background: burstActiveUi
+              ? 'linear-gradient(90deg, #22d3ee, #e879f9, #facc15)'
+              : 'rgba(250,204,21,0.25)',
+            color: burstActiveUi ? '#020617' : '#fef08a',
+            fontWeight: 900,
+            fontSize: 12,
+            letterSpacing: 1,
+            cursor: 'pointer',
+          }}
+        >
+          {burstActiveUi ? 'MV 覺醒中！' : 'BURST [B]'}
+        </button>
       )}
 
       {/* 底部經典 BM98 Groove Gauge 街機儀表板（平板 180° 模式隱藏） */}

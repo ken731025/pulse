@@ -85,6 +85,9 @@ export interface PlayerSettings {
   showFastSlow: boolean;
   showTimingBar: boolean;   // 判定線附近即時 FAST/SLOW 誤差條
   feverEnabled: boolean;    // DJMAX 風格 Auto-Fever 連擊倍率系統 (x2..x5)
+  feverBurstEnabled: boolean; // MAX FEVER x5 時可觸發 MV 覺醒爆發大招 (純視聽，不影響分數)
+  bossModeEnabled: boolean;   // BPM 動態 BOSS 戰討伐模式
+  clapModeEnabled: boolean;   // 麥克風拍手同樂模式
   showOnlineOpponentView: boolean; // 2人連線對戰時是否顯示對手即時畫面（預設關閉）
   keyBindings: KeyBindings;
   playerName: string;
@@ -149,6 +152,9 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   showFastSlow: true,
   showTimingBar: true,
   feverEnabled: true,
+  feverBurstEnabled: true,
+  bossModeEnabled: false,
+  clapModeEnabled: false,
   showOnlineOpponentView: false,
   keyBindings: DEFAULT_KEY_BINDINGS_FLAT,
   playerName: 'PLAYER',
@@ -200,6 +206,14 @@ export interface PlayResult {
   feverEnabled?: boolean;
   maxFeverLevel?: 1 | 2 | 3 | 4 | 5;
   feverTriggerCount?: number;
+  burstCount?: number;
+  bossDefeated?: boolean;
+  bossHpRemainingRatio?: number;
+  bossName?: string;
+  danCourseId?: string;
+  danStageIndex?: number;
+  danCourseCleared?: boolean;
+  seasonXpGained?: number;
   totalNotes: number;
   counts: JudgeCounts;
   fastCount: number;

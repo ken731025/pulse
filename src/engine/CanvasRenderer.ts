@@ -15,6 +15,7 @@ import { drawOpponentArcadePanel } from './OpponentPreviewRenderer';
 import { computeBridgeTrajectory } from './CrossNotePlanner';
 import type { DropHitVisualState } from './DropHitController';
 import { FEVER_TIER_STYLES } from './FeverController';
+import type { BossSnapshot } from './BossBattleController';
 import type { GameEngine, RuntimeNote } from './GameEngine';
 import { NotePainter } from './NotePainter';
 import { getNoteSkin } from './NoteSkins';
@@ -155,6 +156,7 @@ export interface RenderExtras {
   partyMode?: PartyMode;
   safeArea?: SafeAreaInsetsLike;
   dropState?: DropHitVisualState | null;
+  bossState?: BossSnapshot | null;
 }
 
 export interface LaneGeometry {
@@ -1139,6 +1141,10 @@ export class CanvasRenderer {
     if (engine.fever.enabled && engine.fever.level >= 2 && chronoState === 'normal') {
       this.drawFeverStageBeams(ctx, engine, songTimeMs, visualNowMs, width, height);
     }
+    // 0c. 2027 Skill Burst（MV 覺醒爆發）：旋轉稜鏡幾何曼陀羅背景（零 shadowBlur）
+    if (engine.fever.enabled && engine.fever.burstActive) {
+      this.drawFeverBurstMandala(ctx, visualNowMs, songTimeMs, engine.chart.bpm || 128, width, height);
+    }
 
     // 1. 繪製軌道靜態背板、外框與分隔線（優先使用離屏快取貼圖，每組僅 1 次 drawImage）
     const patternOpacity = settings.lanePatternOpacity ?? 1;
@@ -1401,6 +1407,10 @@ export class CanvasRenderer {
     // 5d. 「一拍炸場｜DROP HIT」蓄力外圈、留白收束光環、引爆放射波與四拍彩色尾焰
     if (dropState?.enabled && (dropState.phase !== 'idle' || dropState.burst)) {
       this.drawDropHitEffects(ctx, layout, laneMap, dropState, width, height);
+    }
+    // 5e. 2027 BOSS 戰血條與攻擊提示（零 shadowBlur、絕不阻擋觸控）
+    if (extras?.bossState?.enabled) {
+      this.drawBossHud(ctx, extras.bossState, visualNowMs, width, height, layout.isPortraitMobile);
     }
 
     // 6. 繪製底部街機按鍵盤與旋轉黑膠轉盤底座（連動軌道皮膚）
@@ -1917,6 +1927,140 @@ export class CanvasRenderer {
       ctx.lineTo(originX + Math.cos(ang + spread) * len, originY + Math.sin(ang + spread) * len);
       ctx.closePath();
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 2027 Skill Burst（MV 覺醒狀態）：全舞台旋轉稜鏡幾何曼陀羅背景（零 shadowBlur）
+   */
+  private drawFeverBurstMandala(
+    ctx: CanvasRenderingContext2D,
+    visualNowMs: number,
+    songTimeMs: number,
+    bpm: number,
+    canvasW: number,
+    canvasH: number
+  ): void {
+    this.addDirtyRect(0, 0, canvasW, canvasH, canvasW, canvasH);
+    const cx = canvasW / 2;
+    const cy = canvasH / 2;
+    const beatMs = 60_000 / Math.max(60, bpm);
+    const beatPhase = (((songTimeMs % beatMs) + beatMs) % beatMs) / beatMs;
+    const pulse = 1 + Math.pow(1 - beatPhase, 2) * 0.1;
+    const baseR = Math.min(canvasW, canvasH) * 0.38 * pulse;
+    const rot = visualNowMs * 0.00055;
+    const colors = ['#22d3ee', '#e879f9', '#facc15', '#34d399'];
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let ring = 0; ring < 3; ring++) {
+      ctx.save();
+      ctx.rotate(rot * (ring % 2 === 0 ? 1 : -1.35) + ring * 0.4);
+      const sides = 6 + ring * 2;
+      const r = baseR * (0.55 + ring * 0.28);
+      ctx.strokeStyle = colors[ring % colors.length];
+      ctx.globalAlpha = 0.22 - ring * 0.04;
+      ctx.lineWidth = ring === 0 ? 3.5 : 2;
+      ctx.beginPath();
+      for (let i = 0; i < sides; i++) {
+        const a = (Math.PI * 2 * i) / sides;
+        const x = Math.cos(a) * r;
+        const y = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Outer radial prism rays
+    const rayCount = 12;
+    ctx.rotate(-rot * 0.6);
+    for (let i = 0; i < rayCount; i++) {
+      const a = (Math.PI * 2 * i) / rayCount;
+      ctx.strokeStyle = colors[i % colors.length];
+      ctx.globalAlpha = 0.14;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * baseR * 0.35, Math.sin(a) * baseR * 0.35);
+      ctx.lineTo(Math.cos(a) * baseR * 1.45, Math.sin(a) * baseR * 1.45);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 2027 BOSS 戰頂部血條與反擊演出提示（零 shadowBlur）
+   */
+  private drawBossHud(
+    ctx: CanvasRenderingContext2D,
+    boss: BossSnapshot,
+    visualNowMs: number,
+    canvasW: number,
+    canvasH: number,
+    isPortrait: boolean
+  ): void {
+    const barW = Math.min(isPortrait ? canvasW - 44 : 360, canvasW * 0.78);
+    const x = Math.round((canvasW - barW) / 2);
+    const y = isPortrait ? 104 : 62;
+    this.addDirtyRect(x - 16, y - 14, barW + 32, 66, canvasW, canvasH);
+
+    // Optional curtain / attack edge cue (non-blocking visual flair)
+    if (boss.attack === 'curtain') {
+      const g = ctx.createLinearGradient(0, 0, 0, canvasH * 0.28);
+      g.addColorStop(0, 'rgba(88, 28, 135, 0.55)');
+      g.addColorStop(1, 'rgba(88, 28, 135, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, canvasW, canvasH * 0.28);
+      this.addDirtyRect(0, 0, canvasW, Math.ceil(canvasH * 0.28), canvasW, canvasH);
+    }
+
+    const hitAge = visualNowMs - boss.lastHitMs;
+    const shakeX = hitAge >= 0 && hitAge < 110 ? Math.sin(visualNowMs * 0.55) * 4 * (1 - hitAge / 110) : 0;
+
+    ctx.save();
+    ctx.translate(shakeX, 0);
+    // Backing card
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.strokeStyle = boss.defeated ? '#34d399' : boss.accent;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x - 8, y - 6, barW + 16, 40, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '800 11px Orbitron, system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = boss.defeated ? '#34d399' : boss.accent;
+    ctx.fillText(boss.defeated ? `${boss.name} • DEFEATED!` : `BOSS: ${boss.name}`, x, y + 7);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(`${Math.ceil(boss.hpRatio * 100)}%`, x + barW, y + 7);
+
+    // HP track
+    const barY = y + 14;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(x, barY, barW, 11, 6);
+    ctx.fill();
+
+    if (boss.hpRatio > 0) {
+      const grad = ctx.createLinearGradient(x, 0, x + barW, 0);
+      grad.addColorStop(0, '#f43f5e');
+      grad.addColorStop(0.5, boss.accent);
+      grad.addColorStop(1, '#facc15');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(x, barY, Math.max(8, barW * boss.hpRatio), 11, 6);
+      ctx.fill();
+    }
+
+    if (boss.attack !== 'none' && boss.attackLabel) {
+      ctx.textAlign = 'center';
+      ctx.font = '900 12px system-ui, sans-serif';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(boss.attackLabel, x + barW / 2, y + 46);
     }
     ctx.restore();
   }

@@ -26,6 +26,24 @@ const ResultScreen = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const SmartSongKitModal = lazy(() =>
+  import('./components/SmartSongKitModal').then((m) => ({ default: m.SmartSongKitModal }))
+);
+const DanSeasonModal = lazy(() =>
+  import('./components/DanSeasonModal').then((m) => ({ default: m.DanSeasonModal }))
+);
+const YearReviewModal = lazy(() =>
+  import('./components/YearReviewModal').then((m) => ({ default: m.YearReviewModal }))
+);
+import {
+  applyPlayResultToSeason,
+  loadSeason2027State,
+  recordDanCourseOutcome,
+  saveSeason2027State,
+  type DanCourse,
+  type Season2027State,
+} from './progression/DanAndSeason';
+import { appendPlayHistory } from './social/YearReviewStats';
 import {
   decodeGhostChallenge,
   decodeMysteryBomb,
@@ -106,6 +124,19 @@ export const App: React.FC = () => {
   const [onlineOpen, setOnlineOpen] = useState(false);
   const [onlineRoomCode, setOnlineRoomCode] = useState('');
   const [onlineSession, setOnlineSession] = useState<OnlineSession | null>(null);
+  const [smartKitOpen, setSmartKitOpen] = useState(false);
+  const [danSeasonOpen, setDanSeasonOpen] = useState(false);
+  const [yearReviewOpen, setYearReviewOpen] = useState(false);
+  const [season, setSeason] = useState<Season2027State>(() => loadSeason2027State());
+  const [danRun, setDanRun] = useState<{
+    course: DanCourse;
+    charts: PulseChart[];
+    index: number;
+    gauge: number;
+    accuracies: number[];
+  } | null>(null);
+  const danRunRef = useRef(danRun);
+  danRunRef.current = danRun;
 
   const [activeChart, setActiveChart] = useState<PulseChart | null>(null);
   const [playStartMs, setPlayStartMs] = useState(0);
@@ -294,16 +325,67 @@ export const App: React.FC = () => {
   );
 
   const handleCompletePlay = useCallback(async (result: PlayResult) => {
-    setLastResult(result);
+    const activeDan = danRunRef.current;
+    const enriched: PlayResult = { ...result };
+
+    // 2027 Play History & Season Pass XP
+    appendPlayHistory(enriched);
+    setSeason((prev) => {
+      const { next, xpGained } = applyPlayResultToSeason(prev, enriched);
+      enriched.seasonXpGained = xpGained;
+      saveSeason2027State(next);
+      return next;
+    });
+
+    // 2027 Dan Course progression (4 consecutive songs sharing a single Course Gauge)
+    if (activeDan) {
+      const nextAccs = [...activeDan.accuracies, enriched.accuracy];
+      const nextIndex = activeDan.index + 1;
+      enriched.danCourseId = activeDan.course.id;
+      enriched.danStageIndex = activeDan.index;
+
+      if (enriched.failedOut) {
+        setSeason((prev) => {
+          const avgAcc = nextAccs.reduce((a, b) => a + b, 0) / nextAccs.length;
+          const next = recordDanCourseOutcome(prev, activeDan.course.id, false, avgAcc, 0);
+          saveSeason2027State(next);
+          return next;
+        });
+        enriched.danCourseCleared = false;
+        setDanRun(null);
+      } else if (nextIndex >= activeDan.charts.length) {
+        const avgAcc = nextAccs.reduce((a, b) => a + b, 0) / nextAccs.length;
+        setSeason((prev) => {
+          const next = recordDanCourseOutcome(prev, activeDan.course.id, true, avgAcc, enriched.finalGauge);
+          saveSeason2027State(next);
+          return next;
+        });
+        enriched.danCourseCleared = true;
+        setDanRun(null);
+      } else {
+        const nextChart = activeDan.charts[nextIndex];
+        setDanRun({
+          ...activeDan,
+          index: nextIndex,
+          gauge: Math.max(5, enriched.finalGauge),
+          accuracies: nextAccs,
+        });
+        setLastResult(enriched);
+        handleStartPlay(nextChart, 0, false, null);
+        return;
+      }
+    }
+
+    setLastResult(enriched);
     // AUTO-SCRATCH 輔助模式不覆寫正式最佳紀錄，保留 BM98 / IIDX ASSIST 公平性
-    if (!result.activeMods?.autoScratch) {
-      const updatedBest = await savePlayResult(result);
+    if (!enriched.activeMods?.autoScratch) {
+      const updatedBest = await savePlayResult(enriched);
       if (updatedBest) {
-        setRecords((prev) => ({ ...prev, [result.chartId]: updatedBest }));
+        setRecords((prev) => ({ ...prev, [enriched.chartId]: updatedBest }));
       }
     }
     setView('result');
-  }, []);
+  }, [handleStartPlay]);
 
   const handleUpdateChartOffset = useCallback((chartId: string, offsetMs: number) => {
     saveChartOffset(chartId, offsetMs);
@@ -363,6 +445,10 @@ export const App: React.FC = () => {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenOffsetCalibrator={() => setCalibratorOpen(true)}
           onOpenOnline={() => setOnlineOpen(true)}
+          onOpenSmartKit={() => setSmartKitOpen(true)}
+          onOpenDanSeason={() => setDanSeasonOpen(true)}
+          onOpenYearReview={() => setYearReviewOpen(true)}
+          equippedTitle={season.equippedTitle}
           onlineActive={Boolean(onlineSession?.room)}
           activeGhost={activeGhost}
           onAcceptGhost={handleAcceptGhost}
@@ -379,8 +465,17 @@ export const App: React.FC = () => {
           onUpdateSettings={handleUpdateSettings}
           onUpdateChartOffset={handleUpdateChartOffset}
           onComplete={handleCompletePlay}
-          onExit={() => setView(returnToEditor ? 'editor' : 'select')}
+          onExit={() => {
+            setDanRun(null);
+            setView(returnToEditor ? 'editor' : 'select');
+          }}
           startFromMs={playStartMs}
+          initialGauge={danRun ? danRun.gauge : undefined}
+          danLabel={
+            danRun
+              ? `${danRun.course.rankBadge} • 第 ${danRun.index + 1}/${danRun.charts.length} 曲`
+              : undefined
+          }
           activeGhost={activeGhost}
           onlineSession={onlineSession}
           startAtServerMs={onlineSession ? onlineStartAtServerMs : null}
@@ -425,6 +520,59 @@ export const App: React.FC = () => {
             onSaveChart={handleSaveCustomChart}
             onTestPlay={(chart, startMs) => handleStartPlay(chart, startMs, true)}
             onBack={() => setView('select')}
+          />
+        )}
+
+        {smartKitOpen && (
+          <SmartSongKitModal
+            activeChart={charts.find((c) => c.id === selectedChartId) ?? charts[0]}
+            settings={settings}
+            onApplyKit={(newCharts, nextSettings) => {
+              handleAddCharts(newCharts);
+              handleUpdateSettings(nextSettings);
+              if (newCharts[1]) setSelectedChartId(newCharts[1].id);
+            }}
+            onClose={() => setSmartKitOpen(false)}
+          />
+        )}
+
+        {danSeasonOpen && (
+          <DanSeasonModal
+            charts={charts}
+            season={season}
+            onStartDanCourse={(course, resolvedCharts) => {
+              if (resolvedCharts.length === 0) return;
+              handleUpdateSettings({
+                ...settingsRef.current,
+                partyMode: 'solo',
+                gaugeMode: 'bm98-normal',
+                autoScratch: false,
+              });
+              setDanRun({
+                course,
+                charts: resolvedCharts,
+                index: 0,
+                gauge: 100,
+                accuracies: [],
+              });
+              handleStartPlay(resolvedCharts[0], 0, false, null);
+            }}
+            onEquipTitle={(title) => {
+              setSeason((prev) => {
+                const next = { ...prev, equippedTitle: title };
+                saveSeason2027State(next);
+                return next;
+              });
+            }}
+            onClose={() => setDanSeasonOpen(false)}
+          />
+        )}
+
+        {yearReviewOpen && (
+          <YearReviewModal
+            playerName={settings.playerName}
+            season={season}
+            onClose={() => setYearReviewOpen(false)}
           />
         )}
       </Suspense>

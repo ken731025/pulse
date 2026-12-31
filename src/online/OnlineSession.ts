@@ -3,10 +3,13 @@ import {
   PROGRESS_INTERVAL_MS,
   rankStandings,
   type ClientMessage,
+  type OnlineEmoteEvent,
   type OnlineFinishSummary,
   type OnlineLaneEvent,
+  type OnlineMatchMode,
   type OnlinePlayerInfo,
   type OnlineProgressSnapshot,
+  type OnlineRole,
   type OnlineRoomState,
   type OnlineStanding,
   type ServerMessage,
@@ -50,6 +53,8 @@ export class OnlineSession {
   private resultsListeners = new Set<(standings: OnlineStanding[]) => void>();
   private opponentEventListeners = new Set<(ev: OnlineLaneEvent) => void>();
   private progressListeners = new Set<(snap: OnlineProgressSnapshot) => void>();
+  private emoteListeners = new Set<(ev: OnlineEmoteEvent) => void>();
+  public role: OnlineRole = 'player';
   private unsubs: (() => void)[] = [];
   private readonly now: () => number;
 
@@ -116,6 +121,17 @@ export class OnlineSession {
     return () => this.progressListeners.delete(cb);
   }
 
+  public onEmote(cb: (ev: OnlineEmoteEvent) => void): () => void {
+    this.emoteListeners.add(cb);
+    return () => this.emoteListeners.delete(cb);
+  }
+
+  public sendEmote(text: string): void {
+    const trimmed = text.trim().slice(0, 16);
+    if (!trimmed) return;
+    this.transport.send({ type: 'emote', text: trimmed });
+  }
+
   public isTwoPlayerMatch(): boolean {
     return Boolean(this.room && this.room.players.length === 2);
   }
@@ -173,13 +189,16 @@ export class OnlineSession {
     chartTitle: string;
     keyMode: KeyMode;
     gaugeMode: GaugeMode;
+    role?: OnlineRole;
   }): Promise<void> {
     this.errorMessage = null;
+    this.role = initialChart?.role ?? 'player';
     await this.transport.connect();
     this.transport.send({
       type: 'join',
       playerId: this.playerId,
       name: this.playerName,
+      role: this.role,
       chartId: initialChart?.chartId,
       chartTitle: initialChart?.chartTitle,
       keyMode: initialChart?.keyMode,
@@ -215,8 +234,8 @@ export class OnlineSession {
     this.transport.send({ type: 'select_chart', chartId, chartTitle, keyMode });
   }
 
-  public updateRules(gaugeMode: GaugeMode): void {
-    this.transport.send({ type: 'update_rules', gaugeMode });
+  public updateRules(gaugeMode: GaugeMode, matchMode?: OnlineMatchMode): void {
+    this.transport.send({ type: 'update_rules', gaugeMode, matchMode });
   }
 
   public kick(targetId: string): void {
@@ -390,6 +409,9 @@ export class OnlineSession {
         break;
       case 'opponent_event':
         for (const cb of this.opponentEventListeners) cb(msg.data);
+        break;
+      case 'emote_event':
+        for (const cb of this.emoteListeners) cb(msg.data);
         break;
       case 'player_finish':
         this.finishMap.set(msg.data.playerId, msg.data);

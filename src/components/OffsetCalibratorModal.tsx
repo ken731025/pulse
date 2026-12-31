@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Bluetooth,
+  Camera,
   Check,
   Headphones,
+  Mic,
   Play,
   RotateCcw,
   Square,
@@ -12,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../audio/AudioEngine';
+import { CameraWaveDetector, MicBeatDetector, estimateMedianOffsetMs } from '../input/MicBeatDetector';
 import {
   BLUETOOTH_HITSOUND_WARN_MS,
   CALIBRATION_BEAT_INTERVAL_MS,
@@ -52,6 +55,17 @@ export const OffsetCalibratorModal: React.FC<OffsetCalibratorModalProps> = ({
   const [liveFeedback, setLiveFeedback] = useState<LiveTapFeedback | null>(null);
   const [appliedToast, setAppliedToast] = useState<string>('');
   const [verifyNoteY, setVerifyNoteY] = useState<number>(0);
+
+  // 2027 物理小道具：麥克風拍手偵測 & 選配 WebCam 揮手偵測
+  const [micActive, setMicActive] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [micError, setMicError] = useState('');
+  const [camActive, setCamActive] = useState(false);
+  const [camLevel, setCamLevel] = useState(0);
+  const [camError, setCamError] = useState('');
+  const micRef = useRef<MicBeatDetector | null>(null);
+  const camRef = useRef<CameraWaveDetector | null>(null);
+  const handleTapRef = useRef<() => void>(() => {});
 
   const offsetRef = useRef<number>(settings.offsetMs);
   offsetRef.current = settings.offsetMs;
@@ -170,7 +184,77 @@ export const OffsetCalibratorModal: React.FC<OffsetCalibratorModalProps> = ({
     }
   }, [mode, running]);
 
+  // 清理麥克風與相機資源
+  useEffect(() => {
+    return () => {
+      micRef.current?.stop();
+      micRef.current = null;
+      camRef.current?.stop();
+      camRef.current = null;
+    };
+  }, []);
+
+  const toggleMicCalibrator = useCallback(async () => {
+    if (micActive) {
+      micRef.current?.stop();
+      micRef.current = null;
+      setMicActive(false);
+      setMicLevel(0);
+      return;
+    }
+    setMicError('');
+    const detector = new MicBeatDetector({
+      threshold: 0.14,
+      cooldownMs: 210,
+      onLevel: (rms) => setMicLevel(Math.min(1, rms * 4)),
+      onBeat: () => handleTapRef.current(),
+      onError: (msg) => {
+        setMicError(msg);
+        setMicActive(false);
+      },
+    });
+    micRef.current = detector;
+    const ok = await detector.start();
+    setMicActive(ok);
+    if (ok && !running) {
+      setMode('listen');
+      setTaps([]);
+      setRunning(true);
+    }
+  }, [micActive, running]);
+
+  const toggleCamWave = useCallback(async () => {
+    if (camActive) {
+      camRef.current?.stop();
+      camRef.current = null;
+      setCamActive(false);
+      setCamLevel(0);
+      return;
+    }
+    setCamError('');
+    const detector = new CameraWaveDetector({
+      threshold: 0.08,
+      cooldownMs: 260,
+      onMotion: (lvl) => setCamLevel(lvl),
+      onWave: () => handleTapRef.current(),
+      onError: (msg) => {
+        setCamError(msg);
+        setCamActive(false);
+      },
+    });
+    camRef.current = detector;
+    const ok = await detector.start();
+    setCamActive(ok);
+    if (ok && !running) {
+      setRunning(true);
+    }
+  }, [camActive, running]);
+
   // 鍵盤快捷操作：Space / Enter 敲擊對拍，Esc 關閉
+  useEffect(() => {
+    handleTapRef.current = handleTap;
+  }, [handleTap]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
@@ -781,7 +865,86 @@ export const OffsetCalibratorModal: React.FC<OffsetCalibratorModalProps> = ({
                     <Check size={14} /> 套用建議延遲 ({diagnostic.suggestedOffsetMs >= 0 ? `+${diagnostic.suggestedOffsetMs}` : diagnostic.suggestedOffsetMs}ms)
                     {mode === 'listen' ? ' 並切到試打驗證' : ''}
                   </button>
+                  {taps.length >= 4 && (
+                    <button
+                      type="button"
+                      className="neon-btn neon-btn-ghost"
+                      style={{ padding: '7px 12px', fontSize: 12 }}
+                      onClick={() => {
+                        const med = estimateMedianOffsetMs(taps);
+                        updateOffset(med, `已套用中位數延遲 ${med >= 0 ? '+' : ''}${med}ms！`);
+                      }}
+                    >
+                      套用中位數 ({estimateMedianOffsetMs(taps) >= 0 ? '+' : ''}{estimateMedianOffsetMs(taps)}ms)
+                    </button>
+                  )}
                 </div>
+              )}
+            </div>
+
+            {/* 4. 2027 物理小道具：麥克風拍手校準 & 選配 WebCam 揮手節拍 */}
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(15, 23, 42, 0.78)',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: '#7dd3fc' }}>
+                2027 免裝備物理小道具（選配，需手動開啟權限）
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`neon-btn ${micActive ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() => void toggleMicCalibrator()}
+                >
+                  <Mic size={14} /> {micActive ? '停止拍手偵測' : '麥克風拍手自動對拍'}
+                </button>
+                <button
+                  type="button"
+                  className={`neon-btn ${camActive ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() => void toggleCamWave()}
+                >
+                  <Camera size={14} /> {camActive ? '關閉揮手相機' : '相機揮手打拍'}
+                </button>
+                <label style={{ fontSize: 12, color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.clapModeEnabled === true}
+                    onChange={(e) => onChange({ ...settings, clapModeEnabled: e.target.checked })}
+                  />
+                  打歌開啟拍手同樂（Clap Mode）
+                </label>
+              </div>
+              {(micActive || camActive) && (
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  {micActive && (
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>麥克風音量能量</div>
+                      <div style={{ height: 6, borderRadius: 999, background: '#020617', overflow: 'hidden' }}>
+                        <div style={{ width: `${Math.round(micLevel * 100)}%`, height: '100%', background: '#34d399' }} />
+                      </div>
+                    </div>
+                  )}
+                  {camActive && (
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 3 }}>相機揮手動態</div>
+                      <div style={{ height: 6, borderRadius: 999, background: '#020617', overflow: 'hidden' }}>
+                        <div style={{ width: `${Math.round(camLevel * 100)}%`, height: '100%', background: '#e879f9' }} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+              {(micError || camError) && (
+                <div style={{ fontSize: 11, color: '#fb7185' }}>{micError || camError}</div>
               )}
             </div>
           </div>

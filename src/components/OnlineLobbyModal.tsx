@@ -22,6 +22,9 @@ import {
   MAX_ROOM_PLAYERS,
   MIN_ROOM_PLAYERS,
   normalizeRoomCode,
+  ONLINE_EMOTE_PRESETS,
+  type OnlineMatchMode,
+  type OnlineRole,
 } from '../online/OnlineProtocol';
 import { OnlineSession, type OnlineSessionSnapshot } from '../online/OnlineSession';
 import { WebSocketTransport } from '../online/WebSocketTransport';
@@ -108,7 +111,7 @@ export const OnlineLobbyModal: React.FC<Props> = ({
     return `${window.location.origin}${window.location.pathname}#room=${room.roomCode}`;
   }, [room?.roomCode]);
 
-  const connectRoom = async (code: string) => {
+  const connectRoom = async (code: string, role: OnlineRole = 'player') => {
     const cleanCode = normalizeRoomCode(code);
     if (cleanCode.length < 4) {
       setLocalError('請輸入 4～6 碼房間代碼');
@@ -136,8 +139,15 @@ export const OnlineLobbyModal: React.FC<Props> = ({
               chartTitle: `${startChart.title} [${startChart.keyMode.toUpperCase()} ${startChart.difficulty}]`,
               keyMode: startChart.keyMode,
               gaugeMode: settings.gaugeMode,
+              role,
             }
-          : undefined
+          : {
+              chartId: 'bms-cranky-j219-5k+s',
+              chartTitle: 'J219',
+              keyMode: '5k+s',
+              gaugeMode: settings.gaugeMode,
+              role,
+            }
       );
       onSessionChange(nextSession);
     } catch (err) {
@@ -228,14 +238,25 @@ export const OnlineLobbyModal: React.FC<Props> = ({
                     value={joinCode}
                     onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
                   />
-                  <button
-                    type="button"
-                    className="neon-btn"
-                    disabled={busy || joinCode.length < 4}
-                    onClick={() => void connectRoom(joinCode)}
-                  >
-                    <Wifi size={16} /> {busy ? '連線中...' : '加入房間'}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="neon-btn"
+                      style={{ flex: 1 }}
+                      disabled={busy || joinCode.length < 4}
+                      onClick={() => void connectRoom(joinCode, 'player')}
+                    >
+                      <Wifi size={16} /> {busy ? '連線中...' : '加入房間'}
+                    </button>
+                    <button
+                      type="button"
+                      className="neon-btn neon-btn-ghost"
+                      disabled={busy || joinCode.length < 4}
+                      onClick={() => void connectRoom(joinCode, 'spectator')}
+                    >
+                      旁觀應援
+                    </button>
+                  </div>
                 </section>
               </div>
 
@@ -374,6 +395,27 @@ export const OnlineLobbyModal: React.FC<Props> = ({
                   )}
 
                   <div style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 700, marginTop: 4 }}>
+                    對戰賽制（2–4 人支援接力賽）
+                  </div>
+                  {isHost ? (
+                    <select
+                      className="online-input"
+                      value={room.matchMode ?? 'versus'}
+                      disabled={room.phase !== 'lobby'}
+                      onChange={(e) =>
+                        session?.updateRules(room.gaugeMode, e.target.value as OnlineMatchMode)
+                      }
+                    >
+                      <option value="versus">經典競賽（每人獨立得分）</option>
+                      <option value="relay">接力賽 TAG / RELAY（每 8 小節交棒）</option>
+                    </select>
+                  ) : (
+                    <div style={{ fontSize: 12.5, color: '#67e8f9', fontWeight: 700 }}>
+                      {room.matchMode === 'relay' ? '接力賽 TAG / RELAY（每 8 小節交棒）' : '經典競賽'}
+                    </div>
+                  )}
+
+                  <div style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 700, marginTop: 4 }}>
                     血條規則（已鎖定停用 Chrono-Warp）
                   </div>
                   {isHost ? (
@@ -381,7 +423,9 @@ export const OnlineLobbyModal: React.FC<Props> = ({
                       className="online-input"
                       value={room.gaugeMode}
                       disabled={room.phase !== 'lobby'}
-                      onChange={(e) => session?.updateRules(e.target.value as GaugeMode)}
+                      onChange={(e) =>
+                        session?.updateRules(e.target.value as GaugeMode, room.matchMode ?? 'versus')
+                      }
                     >
                       {GAUGE_OPTIONS.map(([val, label]) => (
                         <option key={val} value={val}>
@@ -394,6 +438,22 @@ export const OnlineLobbyModal: React.FC<Props> = ({
                       {GAUGE_OPTIONS.find(([v]) => v === room.gaugeMode)?.[1] ?? room.gaugeMode}
                     </div>
                   )}
+                  <div style={{ marginTop: 6, fontSize: 11, color: '#94a3b8' }}>
+                    觀眾應援：{room.spectatorCount ?? 0} 人
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                    {ONLINE_EMOTE_PRESETS.slice(0, 6).map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        className="neon-btn neon-btn-ghost"
+                        style={{ padding: '4px 8px', fontSize: 13 }}
+                        onClick={() => session?.sendEmote(em)}
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {inviteUrl && (

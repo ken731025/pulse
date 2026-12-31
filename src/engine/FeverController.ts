@@ -25,6 +25,9 @@ export interface FeverJudgeResult {
   level: FeverLevel;
 }
 
+export const FEVER_BURST_DURATION_MS = 8000;
+export const FEVER_BURST_COOLDOWN_MS = 10000;
+
 export interface FeverSnapshot {
   enabled: boolean;
   level: FeverLevel;
@@ -33,10 +36,14 @@ export interface FeverSnapshot {
   triggerCount: number;
   lastLevelUpMs: number;
   lastBreakMs: number;
+  burstReady: boolean;
+  burstActive: boolean;
+  burstRemainingMs: number;
+  burstCount: number;
 }
 
 /**
- * DJMAX RESPECT V-inspired Auto-Fever state machine.
+ * DJMAX RESPECT V-inspired Auto-Fever state machine + 2027 Skill Burst (MV 覺醒) state.
  * Purely multiplies combo counts (x1..x5) and drives hype visuals/SFX without altering accuracy or 1M score ceiling.
  */
 export class FeverController {
@@ -51,6 +58,14 @@ export class FeverController {
   public lastLevelUpMs = -9999;
   public lastBreakMs = -9999;
 
+  // 2027 Skill Burst (MV Awakening): strictly visual & harmonic audio upgrade (zero score/acc effect)
+  public burstActive = false;
+  public burstStartMs = -9999;
+  public burstEndsMs = -9999;
+  public burstCooldownUntilMs = -9999;
+  public burstCount = 0;
+  public burstEnabled = true;
+
   constructor(enabled: boolean, totalJudgeUnits = 200) {
     this.enabled = Boolean(enabled);
     const safeUnits = Math.max(20, Number.isFinite(totalJudgeUnits) ? totalJudgeUnits : 200);
@@ -63,7 +78,39 @@ export class FeverController {
     return this.enabled ? this.level : 1;
   }
 
+  public isBurstReady(visualNowMs: number): boolean {
+    return (
+      this.enabled &&
+      this.burstEnabled &&
+      this.level >= 5 &&
+      !this.burstActive &&
+      visualNowMs >= this.burstCooldownUntilMs
+    );
+  }
+
+  public tryActivateBurst(visualNowMs: number): boolean {
+    if (!this.isBurstReady(visualNowMs)) return false;
+    this.burstActive = true;
+    this.burstStartMs = visualNowMs;
+    this.burstEndsMs = visualNowMs + FEVER_BURST_DURATION_MS;
+    this.burstCooldownUntilMs = this.burstEndsMs + FEVER_BURST_COOLDOWN_MS;
+    this.burstCount++;
+    return true;
+  }
+
+  public update(visualNowMs: number): void {
+    if (this.burstActive && visualNowMs >= this.burstEndsMs) {
+      this.burstActive = false;
+    }
+  }
+
+  public getBurstRemainingMs(visualNowMs: number): number {
+    if (!this.burstActive) return 0;
+    return Math.max(0, this.burstEndsMs - visualNowMs);
+  }
+
   public onJudge(grade: JudgeGrade, visualNowMs: number): FeverJudgeResult {
+    this.update(visualNowMs);
     if (!this.enabled) {
       return { leveledUp: false, broken: false, multiplier: 1, level: 1 };
     }
@@ -72,6 +119,7 @@ export class FeverController {
       const wasActive = this.level > 1;
       this.level = 1;
       this.gauge = 0;
+      this.burstActive = false;
       if (wasActive) {
         this.lastBreakMs = visualNowMs;
       }
@@ -112,9 +160,14 @@ export class FeverController {
     this.triggerCount = 0;
     this.lastLevelUpMs = -9999;
     this.lastBreakMs = -9999;
+    this.burstActive = false;
+    this.burstStartMs = -9999;
+    this.burstEndsMs = -9999;
+    this.burstCooldownUntilMs = -9999;
+    this.burstCount = 0;
   }
 
-  public getSnapshot(): FeverSnapshot {
+  public getSnapshot(visualNowMs = 0): FeverSnapshot {
     return {
       enabled: this.enabled,
       level: this.level,
@@ -123,6 +176,10 @@ export class FeverController {
       triggerCount: this.triggerCount,
       lastLevelUpMs: this.lastLevelUpMs,
       lastBreakMs: this.lastBreakMs,
+      burstReady: this.isBurstReady(visualNowMs),
+      burstActive: this.burstActive,
+      burstRemainingMs: this.getBurstRemainingMs(visualNowMs),
+      burstCount: this.burstCount,
     };
   }
 }

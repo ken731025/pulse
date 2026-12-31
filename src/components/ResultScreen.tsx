@@ -366,8 +366,60 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
             <div style={{ color: '#94a3b8', fontSize: 14, marginTop: 2 }}>{result.artist}</div>
             {(result.activeMods?.lanePermutation ||
               result.activeMods?.autoScratch ||
+              result.bossName ||
+              typeof result.danCourseCleared === 'boolean' ||
+              (result.burstCount ?? 0) > 0 ||
+              (result.seasonXpGained ?? 0) > 0 ||
               (result.dropHitSummary && result.dropHitSummary.totalDrops > 0)) && (
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6, fontSize: 12, alignItems: 'center' }}>
+                {result.bossName && (
+                  <span
+                    className="badge font-display"
+                    style={{
+                      background: result.bossDefeated ? 'rgba(52, 211, 153, 0.22)' : 'rgba(244, 63, 94, 0.22)',
+                      color: result.bossDefeated ? '#6ee7b7' : '#fda4af',
+                      border: `1px solid ${result.bossDefeated ? 'rgba(52,211,153,0.6)' : 'rgba(244,63,94,0.5)'}`,
+                    }}
+                  >
+                    ⚔ {result.bossDefeated ? `${result.bossName} 討伐成功` : `${result.bossName} 殘血 ${Math.ceil((result.bossHpRemainingRatio ?? 0) * 100)}%`}
+                  </span>
+                )}
+                {typeof result.danCourseCleared === 'boolean' && (
+                  <span
+                    className="badge font-display"
+                    style={{
+                      background: result.danCourseCleared ? 'rgba(250, 204, 21, 0.25)' : 'rgba(244, 63, 94, 0.22)',
+                      color: result.danCourseCleared ? '#fef08a' : '#fda4af',
+                      border: `1px solid ${result.danCourseCleared ? '#facc15' : '#f43f5e'}`,
+                    }}
+                  >
+                    {result.danCourseCleared ? '🏆 段位認定合格！' : '段位挑戰未過'}
+                  </span>
+                )}
+                {(result.burstCount ?? 0) > 0 && (
+                  <span
+                    className="badge font-display"
+                    style={{
+                      background: 'rgba(232, 121, 249, 0.2)',
+                      color: '#f5d0fe',
+                      border: '1px solid rgba(232, 121, 249, 0.5)',
+                    }}
+                  >
+                    ✨ MV 覺醒 ×{result.burstCount}
+                  </span>
+                )}
+                {(result.seasonXpGained ?? 0) > 0 && (
+                  <span
+                    className="badge font-display"
+                    style={{
+                      background: 'rgba(56, 189, 248, 0.2)',
+                      color: '#7dd3fc',
+                      border: '1px solid rgba(56, 189, 248, 0.5)',
+                    }}
+                  >
+                    +{result.seasonXpGained} XP
+                  </span>
+                )}
                 {result.dropHitSummary && result.dropHitSummary.totalDrops > 0 && (
                   <span
                     className="badge font-display"

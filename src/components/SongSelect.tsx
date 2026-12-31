@@ -17,9 +17,11 @@ import {
   Play,
   Plus,
   Settings,
+  Shield,
   ShieldAlert,
   Sparkles,
   Swords,
+  Trophy,
   Upload,
   Users,
   X,
@@ -69,6 +71,10 @@ interface SongSelectProps {
   onOpenSettings: () => void;
   onOpenOffsetCalibrator?: () => void;
   onOpenOnline?: () => void;
+  onOpenSmartKit?: () => void;
+  onOpenDanSeason?: () => void;
+  onOpenYearReview?: () => void;
+  equippedTitle?: string;
   onlineActive?: boolean;
   activeGhost?: GhostChallengePayload | null;
   onAcceptGhost?: (ghost: GhostChallengePayload) => void;
@@ -90,6 +96,10 @@ export const SongSelect: React.FC<SongSelectProps> = ({
   onOpenSettings,
   onOpenOffsetCalibrator,
   onOpenOnline,
+  onOpenSmartKit,
+  onOpenDanSeason,
+  onOpenYearReview,
+  equippedTitle,
   onlineActive = false,
   activeGhost,
   onAcceptGhost,
@@ -356,6 +366,54 @@ export const SongSelect: React.FC<SongSelectProps> = ({
               : ' 延遲校正'}
           </button>
           <AppearanceStudio compact settings={settings} keyMode={activeChart?.keyMode} onChange={onUpdateSettings} />
+          {onOpenSmartKit && (
+            <button
+              type="button"
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '8px 12px', fontSize: 13, borderColor: 'rgba(56,189,248,0.5)', color: '#7dd3fc' }}
+              onClick={onOpenSmartKit}
+              title="AI 一句話貼歌 → 自動配主題套裝、四階譜面與 DROP HIT"
+            >
+              <Sparkles size={15} /> AI 套裝
+            </button>
+          )}
+          {onOpenDanSeason && (
+            <button
+              type="button"
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '8px 12px', fontSize: 13, borderColor: 'rgba(250,204,21,0.5)', color: '#fef08a' }}
+              onClick={onOpenDanSeason}
+              title={`段位認證與 2027 賽季通行證（${equippedTitle ?? 'PULSE 玩家'}）`}
+            >
+              <Trophy size={15} /> 段位/賽季
+            </button>
+          )}
+          {onOpenYearReview && (
+            <button
+              type="button"
+              className="neon-btn neon-btn-ghost"
+              style={{ padding: '8px 12px', fontSize: 13, borderColor: 'rgba(232,121,249,0.5)', color: '#f5d0fe' }}
+              onClick={onOpenYearReview}
+              title="2027 年度回顧雷達圖 & 1080×1920 限動海報"
+            >
+              <Shield size={15} /> 2027 回顧
+            </button>
+          )}
+          <button
+            type="button"
+            className="neon-btn neon-btn-ghost"
+            style={{
+              padding: '8px 12px',
+              fontSize: 13,
+              borderColor: settings.bossModeEnabled ? '#fb7185' : 'rgba(251,113,133,0.35)',
+              background: settings.bossModeEnabled ? 'rgba(244,63,94,0.25)' : undefined,
+              color: settings.bossModeEnabled ? '#ffe4e6' : '#fda4af',
+            }}
+            onClick={() => onUpdateSettings({ ...settings, bossModeEnabled: !settings.bossModeEnabled })}
+            title="切換 BPM 動態 BOSS 戰討伐模式（單人）"
+          >
+            <Swords size={15} /> {settings.bossModeEnabled ? 'BOSS 戰 ON' : 'BOSS 戰'}
+          </button>
           {onOpenOnline && (
             <button
               type="button"

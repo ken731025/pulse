@@ -21,6 +21,32 @@ export const PLAYER_COLORS = [
 ] as const;
 
 export type RoomPhase = 'lobby' | 'countdown' | 'playing' | 'finished';
+export type OnlineMatchMode = 'versus' | 'relay';
+export type OnlineRole = 'player' | 'spectator';
+
+export const RELAY_BARS_PER_TURN = 8;
+export const EMOTE_COOLDOWN_MS = 650;
+export const ONLINE_EMOTE_PRESETS = [
+  '🔥',
+  '⚡',
+  '👏',
+  '💎',
+  '👑',
+  '🚀',
+  '加油！',
+  '神手！',
+  'MAX!',
+] as const;
+
+export interface OnlineEmoteEvent {
+  id: string;
+  playerId: string;
+  name: string;
+  color: string;
+  text: string;
+  role: OnlineRole;
+  sentAtMs: number;
+}
 
 export interface OnlinePlayerInfo {
   id: string;
@@ -30,6 +56,7 @@ export interface OnlinePlayerInfo {
   isHost: boolean;
   connected: boolean;
   pingMs: number;
+  role?: OnlineRole;
 }
 
 export interface OnlineLaneEvent {
@@ -85,17 +112,20 @@ export interface OnlineRoomState {
   chartTitle: string;
   keyMode: KeyMode;
   gaugeMode: GaugeMode;
+  matchMode?: OnlineMatchMode;
   maxPlayers: number;
   startAtServerMs?: number;
   players: OnlinePlayerInfo[];
+  spectatorCount?: number;
 }
 
 // Client -> Server messages
 export type ClientMessage =
-  | { type: 'join'; playerId: string; name: string; chartId?: string; chartTitle?: string; keyMode?: KeyMode; gaugeMode?: GaugeMode }
+  | { type: 'join'; playerId: string; name: string; role?: OnlineRole; chartId?: string; chartTitle?: string; keyMode?: KeyMode; gaugeMode?: GaugeMode }
   | { type: 'set_ready'; ready: boolean }
   | { type: 'select_chart'; chartId: string; chartTitle: string; keyMode: KeyMode }
-  | { type: 'update_rules'; gaugeMode: GaugeMode }
+  | { type: 'update_rules'; gaugeMode: GaugeMode; matchMode?: OnlineMatchMode }
+  | { type: 'emote'; text: string }
   | { type: 'ping'; clientTimeMs: number }
   | { type: 'progress'; progress01: number; songMs?: number; score: number; accuracy: number; combo: number; gauge: number; failedOut: boolean; failProgress?: number; pressedMask?: number }
   | { type: 'lane_event'; lane: number; pressed: boolean; songMs: number; noteId?: string; grade?: JudgeGrade; isLongEnd?: boolean }
@@ -112,6 +142,7 @@ export type ServerMessage =
   | { type: 'match_start'; startAtServerMs: number; room: OnlineRoomState }
   | { type: 'player_progress'; data: OnlineProgressSnapshot }
   | { type: 'opponent_event'; data: OnlineLaneEvent }
+  | { type: 'emote_event'; data: OnlineEmoteEvent }
   | { type: 'player_finish'; data: OnlineFinishSummary }
   | { type: 'match_results'; standings: OnlineStanding[] }
   | { type: 'error'; code: string; message: string }
@@ -120,6 +151,7 @@ export type ServerMessage =
 const CLEAR_RANKS = new Set<ClearRank>(['AAA', 'AA', 'A', 'B', 'C', 'D', 'F']);
 const JUDGE_GRADES = new Set<JudgeGrade>(['P-GREAT', 'GREAT', 'GOOD', 'BAD', 'POOR']);
 const GAUGE_MODES = new Set<GaugeMode>(['practice-nofail', 'bm98-normal', 'survival', 'ex-hard']);
+const MATCH_MODES = new Set<OnlineMatchMode>(['versus', 'relay']);
 const KEY_MODES = new Set<KeyMode>(['5k+s', '4k']);
 const ROOM_PHASES = new Set<RoomPhase>(['lobby', 'countdown', 'playing', 'finished']);
 
@@ -163,6 +195,7 @@ export function validateClientMessage(raw: unknown): ClientMessage | null {
         type: 'join',
         playerId,
         name: cleanStr(o.name, 18, 'PLAYER'),
+        role: o.role === 'spectator' ? 'spectator' : 'player',
         chartId: typeof o.chartId === 'string' ? o.chartId.slice(0, 80) : undefined,
         chartTitle: typeof o.chartTitle === 'string' ? o.chartTitle.slice(0, 80) : undefined,
         keyMode: KEY_MODES.has(o.keyMode as KeyMode) ? (o.keyMode as KeyMode) : undefined,
@@ -183,7 +216,17 @@ export function validateClientMessage(raw: unknown): ClientMessage | null {
     }
     case 'update_rules':
       if (!GAUGE_MODES.has(o.gaugeMode as GaugeMode)) return null;
-      return { type: 'update_rules', gaugeMode: o.gaugeMode as GaugeMode };
+      return {
+        type: 'update_rules',
+        gaugeMode: o.gaugeMode as GaugeMode,
+        matchMode: MATCH_MODES.has(o.matchMode as OnlineMatchMode)
+          ? (o.matchMode as OnlineMatchMode)
+          : undefined,
+      };
+    case 'emote': {
+      const text = cleanStr(o.text, 16);
+      return text ? { type: 'emote', text } : null;
+    }
     case 'ping':
       return { type: 'ping', clientTimeMs: clampNum(o.clientTimeMs, 0, Number.MAX_SAFE_INTEGER, 0) };
     case 'progress':
@@ -325,6 +368,22 @@ export function validateServerMessage(raw: unknown): ServerMessage | null {
         },
       };
     }
+    case 'emote_event': {
+      const d = o.data as Record<string, unknown> | undefined;
+      if (!d || typeof d.text !== 'string' || typeof d.playerId !== 'string') return null;
+      return {
+        type: 'emote_event',
+        data: {
+          id: cleanStr(d.id, 48, `${d.playerId}-${Date.now()}`),
+          playerId: d.playerId,
+          name: cleanStr(d.name, 18, 'FAN'),
+          color: cleanStr(d.color, 16, PLAYER_COLORS[0]),
+          text: cleanStr(d.text, 16, '🔥'),
+          role: d.role === 'spectator' ? 'spectator' : 'player',
+          sentAtMs: clampNum(d.sentAtMs, 0, Number.MAX_SAFE_INTEGER, Date.now()),
+        },
+      };
+    }
     case 'player_finish': {
       const d = o.data as Record<string, unknown> | undefined;
       if (!d || typeof d.playerId !== 'string') return null;
@@ -396,7 +455,9 @@ function validateRoomState(raw: unknown): OnlineRoomState | null {
     chartTitle: cleanStr(o.chartTitle, 80, 'J219'),
     keyMode: KEY_MODES.has(o.keyMode as KeyMode) ? (o.keyMode as KeyMode) : '5k+s',
     gaugeMode: GAUGE_MODES.has(o.gaugeMode as GaugeMode) ? (o.gaugeMode as GaugeMode) : 'bm98-normal',
+    matchMode: MATCH_MODES.has(o.matchMode as OnlineMatchMode) ? (o.matchMode as OnlineMatchMode) : 'versus',
     maxPlayers: Math.round(clampNum(o.maxPlayers, 2, MAX_ROOM_PLAYERS, MAX_ROOM_PLAYERS)),
+    spectatorCount: Math.round(clampNum(o.spectatorCount, 0, 64, 0)),
     startAtServerMs:
       typeof o.startAtServerMs === 'number' && Number.isFinite(o.startAtServerMs)
         ? o.startAtServerMs
@@ -412,8 +473,27 @@ function validateRoomState(raw: unknown): OnlineRoomState | null {
         isHost: Boolean(p.isHost),
         connected: p.connected !== false,
         pingMs: Math.round(clampNum(p.pingMs, 0, 9999, 0)),
+        role: p.role === 'spectator' ? 'spectator' : 'player',
       })),
   };
+}
+
+/**
+ * Computes which player slot holds the active turn in online Tag / Relay mode.
+ */
+export function computeRelayTurn(
+  songMs: number,
+  bpm: number,
+  playerCount: number,
+  barsPerTurn = RELAY_BARS_PER_TURN
+): { activeIndex: number; bar: number; barsUntilSwap: number } {
+  const safeCount = Math.max(1, Math.floor(playerCount));
+  const barMs = (60_000 / Math.max(60, bpm)) * 4;
+  const bar = Math.max(0, Math.floor(Math.max(0, songMs) / barMs));
+  const turn = Math.floor(bar / barsPerTurn);
+  const activeIndex = turn % safeCount;
+  const barsUntilSwap = barsPerTurn - (bar % barsPerTurn);
+  return { activeIndex, bar: bar + 1, barsUntilSwap };
 }
 
 /**

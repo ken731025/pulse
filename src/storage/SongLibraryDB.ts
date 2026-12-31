@@ -144,6 +144,18 @@ export function loadSettings(): PlayerSettings {
         typeof parsed.feverEnabled === 'boolean'
           ? parsed.feverEnabled
           : DEFAULT_SETTINGS.feverEnabled,
+      feverBurstEnabled:
+        typeof parsed.feverBurstEnabled === 'boolean'
+          ? parsed.feverBurstEnabled
+          : DEFAULT_SETTINGS.feverBurstEnabled,
+      bossModeEnabled:
+        typeof parsed.bossModeEnabled === 'boolean'
+          ? parsed.bossModeEnabled
+          : DEFAULT_SETTINGS.bossModeEnabled,
+      clapModeEnabled:
+        typeof parsed.clapModeEnabled === 'boolean'
+          ? parsed.clapModeEnabled
+          : DEFAULT_SETTINGS.clapModeEnabled,
       showOnlineOpponentView:
         typeof parsed.showOnlineOpponentView === 'boolean'
           ? parsed.showOnlineOpponentView
