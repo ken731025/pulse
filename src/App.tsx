@@ -8,6 +8,8 @@ import { loadYouTubeIframeApi } from './audio/YouTubeClock';
 import { getFeaturedYouTubeCharts } from './audio/YouTubeTracks';
 import { GameplayScreen } from './components/GameplayScreen';
 import { SongSelect, type MysteryDisplayInfo } from './components/SongSelect';
+import { TitleIntroScreen } from './components/TitleIntroScreen';
+import { shouldShowTitleIntro } from './engine/TitleIntroEngine';
 import type { OnlineSession } from './online/OnlineSession';
 import { normalizeRoomCode } from './online/OnlineProtocol';
 
@@ -68,7 +70,7 @@ import {
 import type { PulseChart } from './types/chart';
 import type { BestRecord, PlayerSettings, PlayResult } from './types/game';
 
-type ScreenView = 'select' | 'play' | 'tally' | 'result' | 'editor';
+type ScreenView = 'title' | 'select' | 'play' | 'tally' | 'result' | 'editor';
 
 function buildMysteryBombChart(payload: MysteryBombPayload): PulseChart {
   const lastNoteMs = payload.notes.reduce(
@@ -116,7 +118,12 @@ function findMatchingChartForGhost(
 }
 
 export const App: React.FC = () => {
-  const [view, setView] = useState<ScreenView>('select');
+  const [view, setView] = useState<ScreenView>(() =>
+    typeof window !== 'undefined' &&
+    shouldShowTitleIntro(window.location.search, window.location.hash)
+      ? 'title'
+      : 'select'
+  );
   const [charts, setCharts] = useState<PulseChart[]>(() => [
     ...getLyriaCharts(),
     ...getJ219Charts(),
@@ -476,6 +483,13 @@ export const App: React.FC = () => {
 
   return (
     <div style={{ width: '100%', height: '100%' }}>
+      {view === 'title' && (
+        <TitleIntroScreen
+          chartCount={charts.length}
+          onStart={() => setView('select')}
+        />
+      )}
+
       {view === 'select' && (
         <SongSelect
           charts={charts}

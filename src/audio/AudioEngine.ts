@@ -1107,6 +1107,48 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * 網站開場按下 START 時的街機啟動和弦音效（解鎖 Web Audio 後立即播放，零外部素材）
+   */
+  public playTitleStartChime(): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    const now = this.ctx.currentTime;
+    try {
+      // Crisp arcade coin/start sub punch
+      const sub = this.ctx.createOscillator();
+      const subG = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(190, now);
+      sub.frequency.exponentialRampToValueAtTime(64, now + 0.16);
+      subG.gain.setValueAtTime(0.11 * this.masterVolume, now);
+      subG.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      sub.connect(subG);
+      subG.connect(this.ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.2);
+
+      // Sparkling ascending cyber major-9th arpeggio
+      const arp = [523.25, 659.25, 783.99, 1046.5, 1174.66];
+      arp.forEach((freq, idx) => {
+        const osc = this.ctx!.createOscillator();
+        const g = this.ctx!.createGain();
+        osc.type = idx >= 3 ? 'sine' : 'triangle';
+        const start = now + idx * 0.036;
+        osc.frequency.setValueAtTime(freq, start);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.015, start + 0.22);
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.072 * this.masterVolume, start + 0.014);
+        g.gain.exponentialRampToValueAtTime(0.0008, start + 0.42);
+        osc.connect(g);
+        g.connect(this.ctx!.destination);
+        osc.start(start);
+        osc.stop(start + 0.45);
+      });
+    } catch {
+      // ignore audio errors
+    }
+  }
+
   public dispose(): void {
     this.stop();
     if (this.stateChangeBoundCtx) {
