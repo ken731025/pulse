@@ -1,9 +1,9 @@
 import React from 'react';
-import { Columns2, Eye, EyeOff, PanelLeft, Play, RotateCcw, Sliders, XCircle, Zap } from 'lucide-react';
+import { Columns2, Eye, EyeOff, PanelLeft, Play, RotateCcw, Sliders, Volume2, VolumeX, XCircle, Zap } from 'lucide-react';
 import { clampSuddenPlusRatio, computeEffectiveApproachMs } from '../engine/ChartModifiers';
 import { clampPatternOpacity } from '../engine/ThemePresets';
 import type { PulseChart } from '../types/chart';
-import type { PlayerSettings } from '../types/game';
+import type { HarmonicInstrument, PlayerSettings } from '../types/game';
 import { AppearanceStudio } from './AppearanceStudio';
 
 export interface LiveTimingDiagLike {
@@ -157,6 +157,79 @@ export const PauseOverlay: React.FC<PauseOverlayProps> = ({
           >
             {settings.showTimingBar !== false ? '顯示中' : '已關閉'}
           </button>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '8px 10px',
+            borderRadius: 10,
+            background: 'rgba(15,23,42,0.7)',
+            border: '1px solid rgba(56,189,248,0.24)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontSize: 12, color: '#e2e8f0', display: 'flex', alignItems: 'center', gap: 6 }}>
+              {settings.enableHitsound ? (
+                <Volume2 size={14} color="#34d399" />
+              ) : (
+                <VolumeX size={14} color="#fb7185" />
+              )}
+              打擊與和聲鍵音（立即生效）
+            </span>
+            <button
+              type="button"
+              className={`neon-btn ${settings.enableHitsound ? 'neon-btn-primary' : 'neon-btn-ghost'}`}
+              style={{ padding: '4px 12px', fontSize: 11 }}
+              onClick={() =>
+                onUpdateSettings({ ...settings, enableHitsound: !settings.enableHitsound })
+              }
+            >
+              {settings.enableHitsound ? '鍵音 ON' : '完全靜音'}
+            </button>
+          </div>
+          {chart.sourceType !== 'bms' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+              {(
+                [
+                  ['off', '預設電子', '#94a3b8'],
+                  ['piano', '鋼琴', '#38bdf8'],
+                  ['eurobeat', 'Eurobeat', '#f43f5e'],
+                  ['chiptune', '8-bit', '#34d399'],
+                ] as [HarmonicInstrument, string, string][]
+              ).map(([inst, label, accent]) => {
+                const active = settings.enableHitsound && settings.harmonicInstrument === inst;
+                return (
+                  <button
+                    key={inst}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        ...settings,
+                        enableHitsound: true,
+                        harmonicInstrument: inst,
+                      })
+                    }
+                    style={{
+                      padding: '5px 4px',
+                      borderRadius: 7,
+                      border: `1.5px solid ${active ? accent : 'rgba(148,163,184,0.2)'}`,
+                      background: active ? `${accent}26` : 'rgba(15,23,42,0.75)',
+                      color: active ? '#fff' : '#94a3b8',
+                      opacity: settings.enableHitsound ? 1 : 0.55,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div

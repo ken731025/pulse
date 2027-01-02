@@ -769,21 +769,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </label>
 
                 <label style={{ fontSize: 12 }}>
-                  <div style={{ color: '#94a3b8', marginBottom: 4 }}>和聲鍵音合成器</div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                      marginBottom: 4,
+                    }}
+                  >
+                    <span style={{ color: '#94a3b8' }}>和聲鍵音合成器</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        update('enableHitsound', !settings.enableHitsound);
+                      }}
+                      style={{
+                        padding: '1px 8px',
+                        borderRadius: 999,
+                        border: `1px solid ${
+                          settings.enableHitsound ? 'rgba(52,211,153,0.55)' : 'rgba(244,63,94,0.65)'
+                        }`,
+                        background: settings.enableHitsound
+                          ? 'rgba(16,185,129,0.18)'
+                          : 'rgba(244,63,94,0.22)',
+                        color: settings.enableHitsound ? '#6ee7b7' : '#fda4af',
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {settings.enableHitsound ? '鍵音 ON' : '已完全靜音'}
+                    </button>
+                  </div>
                   <select
                     value={settings.harmonicInstrument}
-                    onChange={(e) => update('harmonicInstrument', e.target.value as HarmonicInstrument)}
+                    onChange={(e) =>
+                      onChange({
+                        ...settings,
+                        enableHitsound: true,
+                        harmonicInstrument: e.target.value as HarmonicInstrument,
+                      })
+                    }
                     style={{
                       width: '100%',
                       padding: '6px 8px',
                       borderRadius: 8,
                       background: '#0f172a',
                       border: '1px solid rgba(148,163,184,0.3)',
-                      color: '#f8fafc',
+                      color: settings.enableHitsound ? '#f8fafc' : '#64748b',
                       fontSize: 12,
                     }}
                   >
-                    <option value="off">關閉（預設電子音）</option>
+                    <option value="off">預設電子打擊音</option>
                     <option value="piano">平台鋼琴 (Grand Piano)</option>
                     <option value="eurobeat">90s Eurobeat Synth</option>
                     <option value="chiptune">復古 8-bit Chiptune</option>

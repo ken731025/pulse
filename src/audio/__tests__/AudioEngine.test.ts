@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from '../AudioEngine';
+import { sharedHarmonicSynth } from '../HarmonicKeysoundSynth';
 
 function createMockVideo(initialTimeSec: number, overrides: Partial<HTMLVideoElement> = {}) {
   let currentTime = initialTimeSec;
@@ -124,5 +125,63 @@ describe('AudioEngine fallback clock', () => {
     expect(engine.getCurrentTimeMs()).toBeGreaterThan(350);
 
     nowSpy.mockRestore();
+  });
+});
+
+describe('AudioEngine hitsound & harmonic synth mute guard', () => {
+  it('silences harmonic synth, vinyl scratch, and burst hits when enableHitsound is false', () => {
+    const engine = new AudioEngine();
+    const playNoteSpy = vi.spyOn(sharedHarmonicSynth, 'playNote').mockImplementation(() => {});
+    const playScratchSpy = vi.spyOn(sharedHarmonicSynth, 'playVinylScratch').mockImplementation(() => {});
+    const createOsc = vi.fn();
+    (engine as unknown as { ctx: unknown }).ctx = {
+      state: 'running',
+      currentTime: 0,
+      destination: {},
+      createOscillator: createOsc,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+
+    engine.setVolumes(0.85, 0.55, false);
+    engine.playHarmonicNote({
+      instrument: 'piano',
+      chartId: 'test',
+      bpm: 140,
+      songTimeMs: 1000,
+      lane: 1,
+      keyMode: '5k+s',
+    });
+    engine.playVinylScratchDirectional(1);
+    engine.playBurstHit();
+
+    expect(playNoteSpy).not.toHaveBeenCalled();
+    expect(playScratchSpy).not.toHaveBeenCalled();
+    expect(createOsc).not.toHaveBeenCalled();
+
+    // When re-enabled, 'off' still does not trigger harmonic synth, while 'piano' does.
+    engine.setVolumes(0.85, 0.55, true);
+    engine.playHarmonicNote({
+      instrument: 'off',
+      chartId: 'test',
+      bpm: 140,
+      songTimeMs: 1000,
+      lane: 1,
+      keyMode: '5k+s',
+    });
+    expect(playNoteSpy).not.toHaveBeenCalled();
+
+    engine.playHarmonicNote({
+      instrument: 'piano',
+      chartId: 'test',
+      bpm: 140,
+      songTimeMs: 1000,
+      lane: 1,
+      keyMode: '5k+s',
+    });
+    expect(playNoteSpy).toHaveBeenCalledTimes(1);
+
+    playNoteSpy.mockRestore();
+    playScratchSpy.mockRestore();
   });
 });

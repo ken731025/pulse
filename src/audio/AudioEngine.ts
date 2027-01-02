@@ -542,13 +542,14 @@ export class AudioEngine {
   }
 
   public playHarmonicNote(params: HarmonicNotePlayParams): void {
-    if (params.instrument === 'off') return;
+    if (!this.enableHitsound || params.instrument === 'off') return;
     const ctx = this.ensureContext();
     const dest = this.hitsoundGain ?? ctx.destination;
     sharedHarmonicSynth.playNote(ctx, dest, params);
   }
 
   public playVinylScratchDirectional(dir: 1 | -1 = 1): void {
+    if (!this.enableHitsound) return;
     const ctx = this.ensureContext();
     const dest = this.hitsoundGain ?? ctx.destination;
     sharedHarmonicSynth.playVinylScratch(ctx, dest, dir);
@@ -966,7 +967,7 @@ export class AudioEngine {
    * 2027 Skill Burst 期間的強化閃亮泛音打擊音
    */
   public playBurstHit(): void {
-    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    if (!this.enableHitsound || !this.ctx || (this.ctx.state as string) !== 'running') return;
     try {
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();

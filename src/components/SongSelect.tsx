@@ -1566,29 +1566,72 @@ export const SongSelect: React.FC<SongSelectProps> = ({
                   </div>
                 </div>
 
-                {/* 和聲鍵音 */}
+                {/* 和聲鍵音與總靜音開關 */}
                 <div>
-                  <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 4 }}>和聲鍵音合成器</div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      marginBottom: 5,
+                    }}
+                  >
+                    <span style={{ fontSize: 10.5, color: '#94a3b8' }}>和聲鍵音合成器</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          ...settings,
+                          enableHitsound: !settings.enableHitsound,
+                        })
+                      }
+                      style={{
+                        padding: '2px 9px',
+                        borderRadius: 999,
+                        border: `1px solid ${
+                          settings.enableHitsound ? 'rgba(52,211,153,0.55)' : 'rgba(244,63,94,0.65)'
+                        }`,
+                        background: settings.enableHitsound
+                          ? 'rgba(16,185,129,0.18)'
+                          : 'rgba(244,63,94,0.22)',
+                        color: settings.enableHitsound ? '#6ee7b7' : '#fda4af',
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {settings.enableHitsound ? '鍵音 ON' : '完全靜音'}
+                    </button>
+                  </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
                     {(
                       [
-                        ['off', '關閉', '#94a3b8'],
+                        ['off', '預設電子', '#94a3b8'],
                         ['piano', '平台鋼琴', '#38bdf8'],
                         ['eurobeat', 'Eurobeat', '#f43f5e'],
                         ['chiptune', '8-bit', '#34d399'],
                       ] as [HarmonicInstrument, string, string][]
                     ).map(([inst, label, accent]) => {
-                      const active = settings.harmonicInstrument === inst;
+                      const active = settings.enableHitsound && settings.harmonicInstrument === inst;
                       return (
                         <button
                           key={inst}
-                          onClick={() => onUpdateSettings({ ...settings, harmonicInstrument: inst })}
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              ...settings,
+                              enableHitsound: true,
+                              harmonicInstrument: inst,
+                            })
+                          }
                           style={{
                             padding: '6px 4px',
                             borderRadius: 8,
                             border: `1.5px solid ${active ? accent : 'rgba(148,163,184,0.2)'}`,
                             background: active ? `${accent}26` : 'rgba(15,23,42,0.7)',
                             color: active ? '#fff' : '#94a3b8',
+                            opacity: settings.enableHitsound ? 1 : 0.58,
                             fontSize: 11,
                             fontWeight: 700,
                             cursor: 'pointer',
