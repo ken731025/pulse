@@ -985,6 +985,128 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * 過場算分畫面啟動音效（STAGE CLEAR / FULL COMBO 清亮上行掃音，或 TRACK FAILED 沉穩收束）
+   */
+  public playTallyBanner(cleared: boolean, fullCombo: boolean): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = !cleared
+      ? [330, 261.63, 220]
+      : fullCombo
+      ? [523.25, 659.25, 783.99, 1046.5]
+      : [440, 554.37, 659.25];
+    notes.forEach((freq, idx) => {
+      try {
+        const osc = this.ctx!.createOscillator();
+        const gain = this.ctx!.createGain();
+        osc.type = cleared ? 'triangle' : 'sawtooth';
+        const start = now + idx * 0.045;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime((cleared ? 0.068 : 0.042) * this.masterVolume, start + 0.016);
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.28);
+        osc.connect(gain);
+        gain.connect(this.ctx!.destination);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      } catch {
+        // ignore audio errors
+      }
+    });
+  }
+
+  /**
+   * 算分滾動高速計分器滴答聲（依進度微幅升調，短促清脆）
+   */
+  public playTallyTick(progress01: number): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const p = Math.max(0, Math.min(1, Number.isFinite(progress01) ? progress01 : 0));
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      const freq = 760 + p * 520;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, now + 0.025);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.036 * this.masterVolume, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.04);
+    } catch {
+      // ignore audio errors
+    }
+  }
+
+  /**
+   * 評級蓋章瞬間音效：重低音衝擊＋對應評級和弦，NEW RECORD 額外疊加高音泛音
+   */
+  public playRankStamp(rank: string, isNewRecord = false): void {
+    if (!this.ctx || (this.ctx.state as string) !== 'running') return;
+    const now = this.ctx.currentTime;
+    try {
+      // Sub impact punch
+      const sub = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(160, now);
+      sub.frequency.exponentialRampToValueAtTime(48, now + 0.19);
+      subGain.gain.setValueAtTime(0.14 * this.masterVolume, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      sub.connect(subGain);
+      subGain.connect(this.ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.24);
+
+      const highRank = rank === 'AAA' || rank === 'AA' || rank === 'A';
+      const chord =
+        rank === 'AAA'
+          ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+          : highRank
+          ? [440, 554.37, 659.25, 880]
+          : [330, 392, 493.88];
+
+      chord.forEach((freq, idx) => {
+        const osc = this.ctx!.createOscillator();
+        const g = this.ctx!.createGain();
+        osc.type = idx === chord.length - 1 ? 'sine' : 'triangle';
+        const start = now + idx * 0.022;
+        osc.frequency.setValueAtTime(freq, start);
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.linearRampToValueAtTime(0.065 * this.masterVolume, start + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0008, start + 0.58);
+        osc.connect(g);
+        g.connect(this.ctx!.destination);
+        osc.start(start);
+        osc.stop(start + 0.62);
+      });
+
+      if (isNewRecord) {
+        const sparkle = [1567.98, 2093.0];
+        sparkle.forEach((freq, idx) => {
+          const osc = this.ctx!.createOscillator();
+          const g = this.ctx!.createGain();
+          osc.type = 'sine';
+          const start = now + 0.14 + idx * 0.065;
+          osc.frequency.setValueAtTime(freq, start);
+          g.gain.setValueAtTime(0.001, start);
+          g.gain.linearRampToValueAtTime(0.055 * this.masterVolume, start + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0008, start + 0.34);
+          osc.connect(g);
+          g.connect(this.ctx!.destination);
+          osc.start(start);
+          osc.stop(start + 0.36);
+        });
+      }
+    } catch {
+      // ignore audio errors
+    }
+  }
+
   public dispose(): void {
     this.stop();
     if (this.stateChangeBoundCtx) {

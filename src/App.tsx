@@ -24,6 +24,10 @@ const OffsetCalibratorModal = lazy(() =>
 const ResultScreen = lazy(() =>
   import('./components/ResultScreen').then((m) => ({ default: m.ResultScreen }))
 );
+const ScoreTallyScreen = lazy(() =>
+  import('./components/ScoreTallyScreen').then((m) => ({ default: m.ScoreTallyScreen }))
+);
+import type { DanNextStagePreview } from './components/ScoreTallyScreen';
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
@@ -64,7 +68,7 @@ import {
 import type { PulseChart } from './types/chart';
 import type { BestRecord, PlayerSettings, PlayResult } from './types/game';
 
-type ScreenView = 'select' | 'play' | 'result' | 'editor';
+type ScreenView = 'select' | 'play' | 'tally' | 'result' | 'editor';
 
 function buildMysteryBombChart(payload: MysteryBombPayload): PulseChart {
   const lastNoteMs = payload.notes.reduce(
@@ -144,6 +148,11 @@ export const App: React.FC = () => {
   const [playStartMs, setPlayStartMs] = useState(0);
   const [onlineStartAtServerMs, setOnlineStartAtServerMs] = useState<number | null>(null);
   const [lastResult, setLastResult] = useState<PlayResult | null>(null);
+  const [tallyState, setTallyState] = useState<{
+    previousBestScore: number | null;
+    nextDanChart: PulseChart | null;
+    danPreview: DanNextStagePreview | null;
+  }>({ previousBestScore: null, nextDanChart: null, danPreview: null });
   const [returnToEditor, setReturnToEditor] = useState(false);
 
   // #3 幽靈戰書 & #4 毒譜盲盒狀態
@@ -157,6 +166,8 @@ export const App: React.FC = () => {
 
   const chartsRef = useRef(charts);
   chartsRef.current = charts;
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -329,6 +340,7 @@ export const App: React.FC = () => {
   const handleCompletePlay = useCallback(async (result: PlayResult) => {
     const activeDan = danRunRef.current;
     const enriched: PlayResult = { ...result };
+    const previousBestScore = recordsRef.current[enriched.chartId]?.bestScore ?? null;
 
     // 2027 Play History & Season Pass XP
     appendPlayHistory(enriched);
@@ -340,6 +352,8 @@ export const App: React.FC = () => {
     });
 
     // 2027 Dan Course progression (4 consecutive songs sharing a single Course Gauge)
+    let nextDanChart: PulseChart | null = null;
+    let danPreview: DanNextStagePreview | null = null;
     if (activeDan) {
       const nextAccs = [...activeDan.accuracies, enriched.accuracy];
       const nextIndex = activeDan.index + 1;
@@ -365,16 +379,23 @@ export const App: React.FC = () => {
         enriched.danCourseCleared = true;
         setDanRun(null);
       } else {
-        const nextChart = activeDan.charts[nextIndex];
+        nextDanChart = activeDan.charts[nextIndex];
+        const nextGauge = Math.max(5, enriched.finalGauge);
         setDanRun({
           ...activeDan,
           index: nextIndex,
-          gauge: Math.max(5, enriched.finalGauge),
+          gauge: nextGauge,
           accuracies: nextAccs,
         });
-        setLastResult(enriched);
-        handleStartPlay(nextChart, 0, false, null);
-        return;
+        danPreview = {
+          courseBadge: activeDan.course.rankBadge,
+          stageNumber: nextIndex + 1,
+          totalStages: activeDan.charts.length,
+          nextTitle: nextDanChart.title,
+          nextDifficulty: nextDanChart.difficulty,
+          nextLevel: nextDanChart.level,
+          remainingGauge: nextGauge,
+        };
       }
     }
 
@@ -386,8 +407,31 @@ export const App: React.FC = () => {
         setRecords((prev) => ({ ...prev, [enriched.chartId]: updatedBest }));
       }
     }
+
+    // 中途關門失敗已播完街機鐵門關門演出，直接進結算頁；正常完曲（含段位連戰中場）皆走過場算分畫面
+    if (enriched.failedOut) {
+      setTallyState({ previousBestScore: null, nextDanChart: null, danPreview: null });
+      setView('result');
+      return;
+    }
+
+    setTallyState({
+      previousBestScore,
+      nextDanChart,
+      danPreview,
+    });
+    setView('tally');
+  }, []);
+
+  const handleFinishTally = useCallback(() => {
+    if (tallyState.nextDanChart) {
+      const nextChart = tallyState.nextDanChart;
+      setTallyState({ previousBestScore: null, nextDanChart: null, danPreview: null });
+      handleStartPlay(nextChart, 0, false, null);
+      return;
+    }
     setView('result');
-  }, [handleStartPlay]);
+  }, [handleStartPlay, tallyState.nextDanChart]);
 
   const handleUpdateChartOffset = useCallback((chartId: string, offsetMs: number) => {
     saveChartOffset(chartId, offsetMs);
@@ -485,6 +529,15 @@ export const App: React.FC = () => {
       )}
 
       <Suspense fallback={null}>
+        {view === 'tally' && lastResult && (
+          <ScoreTallyScreen
+            result={lastResult}
+            previousBestScore={tallyState.previousBestScore}
+            danNextStage={tallyState.danPreview}
+            onFinish={handleFinishTally}
+          />
+        )}
+
         {view === 'result' && lastResult && (
           <ResultScreen
             result={lastResult}

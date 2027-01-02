@@ -1,0 +1,387 @@
+.tally-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(16px, calc(env(safe-area-inset-top, 0px) + 12px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(20px, calc(env(safe-area-inset-bottom, 0px) + 14px))
+    max(16px, env(safe-area-inset-left, 0px));
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tally-beam-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.tally-beam-stripe {
+  position: absolute;
+  top: -25%;
+  bottom: -25%;
+  width: 24%;
+  opacity: 0.12;
+  transform: skewX(-18deg);
+  background: linear-gradient(180deg, transparent, var(--tally-accent, #22d3ee), transparent);
+}
+
+.tally-beam-stripe.b1 { left: 10%; }
+.tally-beam-stripe.b2 { right: 12%; background: linear-gradient(180deg, transparent, var(--tally-secondary, #c084fc), transparent); }
+
+.tally-card {
+  position: relative;
+  z-index: 2;
+  width: min(860px, 100%);
+  border-radius: 22px;
+  padding: 24px 26px 20px;
+  background: rgba(8, 12, 24, 0.9);
+  border: 1.5px solid rgba(var(--tally-glow-rgb, 34, 211, 238), 0.45);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.65),
+    0 0 42px rgba(var(--tally-glow-rgb, 34, 211, 238), 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.tally-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  will-change: transform, opacity;
+}
+
+.tally-headline {
+  margin: 0;
+  font-size: clamp(26px, 4.4vw, 44px);
+  line-height: 1.05;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--tally-accent, #22d3ee);
+  text-shadow: 0 0 24px rgba(var(--tally-glow-rgb, 34, 211, 238), 0.55);
+}
+
+.tally-subline {
+  font-size: 13px;
+  color: #cbd5e1;
+  margin-top: 4px;
+}
+
+.tally-song-meta {
+  text-align: right;
+  min-width: 0;
+}
+
+.tally-song-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 300px;
+}
+
+.tally-song-diff {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.tally-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(210px, 0.85fr);
+  gap: 20px;
+  align-items: center;
+}
+
+.tally-metrics-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tally-score-block {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.tally-score-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.tally-score-value {
+  font-size: clamp(34px, 5vw, 52px);
+  line-height: 1.02;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.tally-new-record-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.22);
+  border: 1px solid rgba(250, 204, 21, 0.75);
+  color: #fef08a;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  opacity: 0;
+  transform: scale(0.82);
+  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tally-new-record-pill.visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.tally-submetrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.tally-mini-card {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.tally-mini-label {
+  font-size: 10.5px;
+  color: #94a3b8;
+  letter-spacing: 0.1em;
+}
+
+.tally-mini-val {
+  font-size: 23px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tally-judges {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tally-judge-cell {
+  padding: 8px 6px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  text-align: center;
+  will-change: transform, opacity;
+}
+
+.tally-judge-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.tally-judge-num {
+  font-size: 18px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tally-gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tally-gauge-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.tally-gauge-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #22d3ee, #34d399 75%, #facc15);
+  will-change: width;
+}
+
+.tally-rank-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 210px;
+  padding: 16px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 48%, rgba(var(--rank-glow-rgb, 56, 189, 248), 0.16), rgba(15, 23, 42, 0.78) 72%);
+  border: 1px solid rgba(var(--rank-glow-rgb, 56, 189, 248), 0.35);
+  overflow: hidden;
+}
+
+.tally-shockwave {
+  position: absolute;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  border: 3px solid var(--rank-color, #fef08a);
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.4);
+  will-change: transform, opacity;
+}
+
+.tally-rank-letter {
+  font-size: clamp(62px, 6.8vw, 90px);
+  line-height: 0.95;
+  font-weight: 900;
+  color: var(--rank-color, #fef08a);
+  text-shadow: 0 0 34px rgba(var(--rank-glow-rgb, 250, 204, 21), 0.7);
+  opacity: 0;
+  transform: scale(2.35);
+  will-change: transform, opacity;
+}
+
+.tally-rank-tagline {
+  margin-top: 8px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: #cbd5e1;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.tally-rank-tagline.visible {
+  opacity: 1;
+}
+
+.tally-bonus-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  min-height: 28px;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.tally-bonus-strip.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.tally-dan-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  font-size: 12.5px;
+  color: #fef08a;
+}
+
+.tally-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #94a3b8;
+  padding-top: 2px;
+}
+
+.tally-skip-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #e2e8f0;
+  font-weight: 700;
+}
+
+@media (max-width: 720px) {
+  .tally-card {
+    padding: 16px 15px 14px;
+    gap: 12px;
+    border-radius: 18px;
+  }
+
+  .tally-song-meta {
+    text-align: left;
+  }
+
+  .tally-song-title {
+    max-width: 100%;
+    font-size: 15px;
+  }
+
+  .tally-main-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .tally-rank-col {
+    min-height: 138px;
+    padding: 12px;
+  }
+
+  .tally-rank-letter {
+    font-size: 74px;
+  }
+
+  .tally-mini-val {
+    font-size: 19px;
+  }
+
+  .tally-judge-cell {
+    padding: 7px 3px;
+  }
+
+  .tally-judge-label {
+    font-size: 8.5px;
+    letter-spacing: 0.02em;
+  }
+
+  .tally-judge-num {
+    font-size: 15px;
+  }
+}

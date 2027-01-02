@@ -1082,6 +1082,13 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           if (cancelled) return;
           setLoadingMsg('');
           sharedAudioEngine.start(1800, syncedStartMs, 1.0);
+        } else {
+          // 純自訂無外部音檔曲目：以 Web Audio 靜音高精度時鐘驅動落鍵與計分
+          sharedAudioEngine.ensureContext();
+          const syncedStartMs = await awaitOnlineAudioStart(1800);
+          if (cancelled) return;
+          setLoadingMsg('');
+          sharedAudioEngine.start(1800, syncedStartMs, 1.0);
         }
 
         // 啟動高幀率動畫循環（統一使用 rAF timestamp 消除與 performance.now() 的微幅時鐘抖動）
